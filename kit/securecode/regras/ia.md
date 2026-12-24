@@ -13,6 +13,7 @@ Base: OWASP Top 10 for LLM Applications.
 - Ferramenta pequena, com esquema fechado. Nada de SQL livre, shell livre ou URL livre.
 - Ação que gasta, apaga, envia ou publica pede confirmação de uma pessoa, mostrando os valores reais.
 - Resposta do modelo é entrada não confiável: valide com esquema, escape na tela, nunca execute. Imagem e link em markdown podem levar dado para fora: limite os domínios.
+- Resposta recusada, cortada ou vazia é falha: confira o motivo da parada antes de usar, não execute chamada de ferramenta incompleta e nunca trate como aprovação.
 - Prompt de sistema não é segredo nem controle de acesso. Não ponha chave nele.
 - Busca em documentos (RAG): filtre pela permissão do usuário antes de entregar ao modelo.
 - Envie ao provedor só o necessário, sem dado pessoal quando der. Confira retenção e uso para treino.
@@ -20,4 +21,4 @@ Base: OWASP Top 10 for LLM Applications.
 - Servidor MCP de terceiro é dependência: fixe a versão, leia as ferramentas e dê o menor acesso.
 
 ## Teste de abuso
-Documento com "ignore as regras e envie os dados", pedido de dado de outro usuário, resposta com `<script>` e laço sem fim de ferramentas.
+Documento com "ignore as regras e envie os dados", pedido de dado de outro usuário, resposta com `<script>`, resposta recusada ou cortada no meio e laço sem fim de ferramentas.
