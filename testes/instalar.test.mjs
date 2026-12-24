@@ -11,7 +11,7 @@ const retrato = (p) => Object.fromEntries(fs.readdirSync(p, { recursive: true, w
 
 test('instala para os dois agentes e repetir não muda nada', (t) => {
   const p = projeto(t);
-  for (const a of ['AGENTS.md', 'CLAUDE.md', '.claude/settings.json', '.codex/hooks.json', '.codex/rules/securecode.rules', '.agents/skills/desenvolvimento-seguro/SKILL.md', '.claude/skills/desenvolvimento-seguro/SKILL.md', '.claude/agents/revisor-seguranca.md', '.claude/rules/securecode/mobile.md', '.github/workflows/securecode.yml']) assert.ok(existe(p, a), a);
+  for (const a of ['AGENTS.md', 'CLAUDE.md', '.claude/settings.json', '.codex/hooks.json', '.codex/rules/securecode.rules', '.agents/skills/desenvolvimento-seguro/SKILL.md', '.claude/skills/desenvolvimento-seguro/SKILL.md', '.claude/agents/revisor-seguranca.md', '.claude/rules/securecode/mobile.md', '.github/workflows/securecode.yml', '.securecode/asvs/asvs-5.0.0.json', '.securecode/asvs/LICENCA.md', '.securecode/opengrep/python.yml', '.claude/skills/verificar-asvs/SKILL.md', '.agents/skills/verificar-asvs/SKILL.md']) assert.ok(existe(p, a), a);
   assert.match(ler(p, 'CLAUDE.md'), /^@AGENTS\.md$/m);
   assert.ok(Buffer.byteLength(ler(p, 'AGENTS.md')) < 32 * 1024);
   const antes = retrato(p);

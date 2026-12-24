@@ -1,0 +1,257 @@
+# Fluxo da entrada até o uso perigoso, em Java (Servlet, Spring).
+# Regras próprias do SecureCode. Títulos e correções ficam em .securecode/guard/fluxo.mjs.
+rules:
+  - id: securecode-java-sql
+    metadata: {securecode: FLX-001}
+    message: Entrada de fora chega a uma consulta SQL
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: &opcoes
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+    pattern-sources: &entrada
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.getParameter(...)
+              - pattern: $REQ.getParameterValues(...)
+              - pattern: $REQ.getHeader(...)
+              - pattern: $REQ.getQueryString()
+              - pattern: $REQ.getCookies()
+              - pattern: $REQ.getReader()
+              - pattern: $REQ.getInputStream()
+          - metavariable-regex: {metavariable: $REQ, regex: '(?i)^(req|request|requisicao|httpServletRequest)$'}
+      - pattern: $ARQ.getOriginalFilename()
+      # Texto recebido por um método de rota do Spring. Número, UUID e enum não entram.
+      - patterns:
+          - pattern-either:
+              - pattern: "$R $F(..., @RequestParam(...) $T $P, ...) { ... }"
+              - pattern: "$R $F(..., @RequestParam $T $P, ...) { ... }"
+              - pattern: "$R $F(..., @PathVariable(...) $T $P, ...) { ... }"
+              - pattern: "$R $F(..., @PathVariable $T $P, ...) { ... }"
+              - pattern: "$R $F(..., @RequestHeader(...) $T $P, ...) { ... }"
+          - metavariable-regex: {metavariable: $T, regex: '^(String|Object|(Optional|List|Set)\s*<\s*String\s*>|Map\s*<.*|String\s*\[\s*\])$'}
+          - focus-metavariable: $P
+      - patterns:
+          - pattern: "$R $F(..., @RequestBody $T $P, ...) { ... }"
+          - focus-metavariable: $P
+    pattern-sanitizers:
+      - &numero
+        pattern-either:
+          - pattern: Integer.parseInt(...)
+          - pattern: Integer.valueOf(...)
+          - pattern: Long.parseLong(...)
+          - pattern: Long.valueOf(...)
+          - pattern: UUID.fromString(...)
+          - pattern: new BigDecimal(...)
+          # Valor conferido contra uma lista fixa.
+          - pattern: "$L.contains($V) ? $V : $D"
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      if (<... !$L.contains($V) ...>) { ... throw $E; }
+                      ...
+                  - pattern-inside: |
+                      if (<... !$L.contains($V) ...>) { ... return ...; }
+                      ...
+                  - pattern-inside: |
+                      if (<... !$L.contains($V) ...>) { ... return; }
+                      ...
+              - pattern: $V
+          - patterns:
+              - pattern-inside: "if ($L.contains($V)) { ... }"
+              - pattern: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $S.executeQuery($Q)
+              - pattern: $S.executeUpdate($Q)
+              - pattern: $S.prepareStatement($Q, ...)
+              - pattern: $S.prepareCall($Q, ...)
+              - pattern: $S.createQuery($Q, ...)
+              - pattern: $S.createNativeQuery($Q, ...)
+              - pattern: $S.createSQLQuery($Q)
+              - pattern: $S.queryForObject($Q, ...)
+              - pattern: $S.queryForList($Q, ...)
+              - pattern: $S.queryForMap($Q, ...)
+          - focus-metavariable: $Q
+      - patterns:
+          - pattern-either:
+              - pattern: $S.query($Q, ...)
+              - pattern: $S.update($Q, ...)
+              - pattern: $S.execute($Q, ...)
+          - metavariable-regex: {metavariable: $S, regex: '(?i)^(this\.)?(jdbc\w*|\w*jdbcTemplate|statement|stmt|st)$'}
+          - focus-metavariable: $Q
+
+  - id: securecode-java-comando
+    metadata: {securecode: FLX-002}
+    message: Entrada de fora chega a um comando do sistema
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - pattern: Runtime.getRuntime().exec(...)
+      - patterns:
+          - pattern: new ProcessBuilder($C, ...)
+          - focus-metavariable: $C
+      - patterns:
+          - pattern: new ProcessBuilder($SH, "$OP", $C, ...)
+          - metavariable-regex: {metavariable: $OP, regex: '^(-c|/c)$'}
+          - focus-metavariable: $C
+
+  - id: securecode-java-caminho
+    metadata: {securecode: FLX-003}
+    message: Entrada de fora chega a um caminho de arquivo
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: FilenameUtils.getName(...)
+      - pattern: $P.getFileName()
+      # O valor conferido contra a pasta permitida fica limpo dali em diante.
+      - by-side-effect: true
+        patterns:
+          - pattern: $V.startsWith(...)
+          - focus-metavariable: $V
+    pattern-sinks:
+      - pattern: new FileInputStream(...)
+      - pattern: new FileOutputStream(...)
+      - pattern: new FileReader(...)
+      - pattern: new FileWriter(...)
+      - pattern: new RandomAccessFile(...)
+      - pattern: new FileSystemResource(...)
+      - pattern: $ARQ.transferTo(...)
+      - patterns:
+          - pattern: Files.$M($P, ...)
+          - focus-metavariable: $P
+
+  - id: securecode-java-endereco
+    metadata: {securecode: FLX-004}
+    message: Entrada de fora escolhe o endereço que o servidor chama
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: URLEncoder.encode(...)
+      # Caminho relativo: o servidor vem da configuração do cliente.
+      - patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^"/[A-Za-z0-9_-]'}
+      - &servidor-fixo
+        patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^("https?://[^/"\s]+/|(this\.\w+|[A-Z][A-Z0-9_]+|baseUrl|apiUrl|urlBase) \+ "/)'}
+    pattern-sinks:
+      - pattern: new URL(...)
+      - patterns:
+          - pattern-either:
+              - pattern: HttpRequest.newBuilder($U)
+              - pattern: $R.getForObject($U, ...)
+              - pattern: $R.getForEntity($U, ...)
+              - pattern: $R.postForObject($U, ...)
+              - pattern: $R.postForEntity($U, ...)
+              - pattern: $R.exchange($U, ...)
+              - pattern: $W.uri($U)
+              - pattern: new HttpGet($U)
+              - pattern: new HttpPost($U)
+          - focus-metavariable: $U
+
+  - id: securecode-java-codigo
+    metadata: {securecode: FLX-005}
+    message: Entrada de fora é executada como código ou modelo de página
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $E.parseExpression($C, ...)
+              - pattern: $E.eval($C, ...)
+              - pattern: Class.forName($C, ...)
+              - pattern: Ognl.getValue($C, ...)
+              - pattern: MVEL.eval($C, ...)
+          - focus-metavariable: $C
+
+  - id: securecode-java-pagina
+    metadata: {securecode: FLX-006}
+    message: Entrada de fora chega à página sem escape
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: HtmlUtils.htmlEscape(...)
+      - pattern: StringEscapeUtils.escapeHtml4(...)
+      - pattern: Encode.$M(...)
+      - pattern: $M.writeValueAsString(...)
+      - pattern: $M.toJson(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $R.getWriter().print($H)
+              - pattern: $R.getWriter().println($H)
+              - pattern: $R.getWriter().write($H, ...)
+              - pattern: $R.getWriter().printf($A, ..., $H, ...)
+          - focus-metavariable: $H
+      - patterns:
+          - pattern-either:
+              - pattern: $W.println($H)
+              - pattern: $W.print($H)
+              - pattern: $W.write($H)
+          - metavariable-regex: {metavariable: $W, regex: '^(out|writer|pw|saida|printWriter)$'}
+          - focus-metavariable: $H
+      # @RestController que devolve HTML montado à mão.
+      - patterns:
+          - pattern: return $H;
+          - metavariable-regex: {metavariable: $H, regex: '^"\s*<'}
+          - focus-metavariable: $H
+
+  - id: securecode-java-redirecionamento
+    metadata: {securecode: FLX-007}
+    message: Entrada de fora escolhe o destino do redirecionamento
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - *servidor-fixo
+      - patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^"(redirect:)?/[A-Za-z0-9_-]'}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $R.sendRedirect($U)
+              - pattern: new RedirectView($U, ...)
+              - pattern: return "redirect:" + $U;
+          - focus-metavariable: $U
+
+  - id: securecode-java-objeto
+    metadata: {securecode: FLX-009}
+    message: Entrada de fora é desserializada em objeto
+    languages: [java]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sinks:
+      - pattern: new ObjectInputStream(...)
+      - pattern: new XMLDecoder(...)

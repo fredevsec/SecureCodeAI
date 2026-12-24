@@ -1,0 +1,416 @@
+# Fluxo da entrada até o uso perigoso, em JavaScript e TypeScript (Express, Koa, Next.js, NestJS).
+# Regras próprias do SecureCode. Títulos e correções ficam em .securecode/guard/fluxo.mjs.
+rules:
+  - id: securecode-js-sql
+    metadata: {securecode: FLX-001}
+    message: Entrada de fora chega a uma consulta SQL
+    languages: &js [javascript, typescript]
+    severity: ERROR
+    mode: taint
+    options: &opcoes
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+    pattern-sources: &entrada
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: $REQ.params
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+              - pattern: $REQ.originalUrl
+              - pattern: $REQ.get(...)
+              - pattern: $REQ.header(...)
+              - pattern: await $REQ.json()
+              - pattern: await $REQ.text()
+              - pattern: await $REQ.formData()
+              - pattern: $REQ.file.originalname
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|_req|ctx|ctx\.request|ctx\.req|c\.req)$
+      # NestJS: parâmetro de texto com @Query, @Param, @Body ou @Headers.
+      - patterns:
+          - pattern: "class $K { ... $M(..., @$D(...) $P: $T, ...) { ... } ... }"
+          - metavariable-regex: {metavariable: $D, regex: '^(Query|Param|Body|Headers)$'}
+          - pattern-not: "class $K { ... $M(..., @$D(..., ParseUUIDPipe, ...) $P: $T, ...) { ... } ... }"
+          - pattern-not: "class $K { ... $M(..., @$D(..., new ParseEnumPipe(...), ...) $P: $T, ...) { ... } ... }"
+          - metavariable-regex: {metavariable: $T, regex: '^(string|any|unknown|\w*(Dto|DTO))$'}
+          - focus-metavariable: $P
+      - pattern: await params # Next.js 15
+      - pattern: await searchParams
+      - pattern: $URL.searchParams.get(...)
+      - patterns:
+          - pattern: $F.get(...)
+          - metavariable-regex: {metavariable: $F, regex: '^(searchParams|formData)$'}
+    pattern-sanitizers:
+      - &numero
+        pattern-either:
+          - pattern: Number(...)
+          - pattern: parseInt(...)
+          - pattern: parseFloat(...)
+          - pattern: BigInt(...)
+          # Valor conferido contra uma lista fixa: quem está fora sai, ou o uso fica dentro do if.
+          - pattern: "$L.includes($V) ? $V : $D"
+          - pattern: "$L.has($V) ? $V : $D"
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      if (<... !$L.includes($V) ...>) $S
+                      ...
+                  - pattern-inside: |
+                      if (<... !$L.has($V) ...>) $S
+                      ...
+              - metavariable-regex: {metavariable: $S, regex: '(?s).{0,2000}\b(return|throw|continue|break)\b'}
+              - pattern: $V
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: "if ($L.includes($V)) $S"
+                  - pattern-inside: "if ($L.has($V)) $S"
+              - pattern: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.query($Q, ...)
+              - pattern: $DB.execute($Q, ...)
+              - pattern: $DB.raw($Q, ...)
+              - pattern: $DB.literal($Q)
+              - pattern: $DB.whereRaw($Q, ...)
+              - pattern: $DB.orderByRaw($Q, ...)
+              - pattern: $DB.$queryRawUnsafe($Q, ...)
+              - pattern: $DB.$executeRawUnsafe($Q, ...)
+          - pattern-not: $DB.query({...}, ...)
+          - pattern-not: $DB.execute({...}, ...)
+          - focus-metavariable: $Q
+      - patterns:
+          - pattern-either:
+              - pattern: "$DB.query({..., text: $Q, ...}, ...)"
+              - pattern: "$DB.query({..., sql: $Q, ...}, ...)"
+              - pattern: "$DB.execute({..., sql: $Q, ...}, ...)"
+          - focus-metavariable: $Q
+      - patterns:
+          - pattern: $DB.$M($Q, ...)
+          - metavariable-regex: {metavariable: $DB, regex: '^(this\.)?(db|database|banco|conexao|sqlite)$'}
+          - metavariable-regex: {metavariable: $M, regex: '^(all|each|prepare|exec)$'}
+          - focus-metavariable: $Q
+
+  - id: securecode-js-comando
+    metadata: {securecode: FLX-002}
+    message: Entrada de fora chega a um comando do sistema
+    languages: *js
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec($C, ...)
+              - pattern: execSync($C, ...)
+              - pattern: $X.execSync($C, ...)
+              - pattern: spawn($C, ...)
+              - pattern: spawnSync($C, ...)
+              - pattern: execFile($C, ...)
+              - pattern: execFileSync($C, ...)
+              - patterns:
+                  - pattern: $F($C, ...)
+                  - metavariable-regex: {metavariable: $F, regex: '^exec(File)?(Async|Promise|P)$'}
+              - patterns:
+                  - pattern-either:
+                      - pattern: $F($S, ["$OP", ..., $C, ...], ...)
+                      - pattern: $X.$F($S, ["$OP", ..., $C, ...], ...)
+                  - metavariable-regex: {metavariable: $OP, regex: '^(-c|-lc|/c|/C|-Command)$'}
+              - patterns:
+                  - pattern: $X.$F($C, ...)
+                  - metavariable-regex: {metavariable: $X, regex: '^(child_process|childProcess|cp)$'}
+                  - metavariable-regex: {metavariable: $F, regex: '^(exec|spawn|spawnSync|execFile|execFileSync)$'}
+          - focus-metavariable: $C
+      - patterns:
+          - pattern-either:
+              - pattern: "$F($P, $C, {..., shell: true, ...})"
+              - pattern: "$X.$F($P, $C, {..., shell: true, ...})"
+          - metavariable-regex: {metavariable: $F, regex: '^(spawn|spawnSync|execFile|execFileSync)$'}
+          - focus-metavariable: $C
+
+  - id: securecode-js-caminho
+    metadata: {securecode: FLX-003}
+    message: Entrada de fora chega a um caminho de arquivo
+    languages: *js
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: $P.basename(...)
+      - pattern: basename(...)
+      # O valor conferido contra a pasta permitida fica limpo dali em diante.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $V.startsWith(...)
+              - pattern: path.relative($B, $V)
+          - focus-metavariable: $V
+    pattern-sinks:
+      - patterns:
+          - pattern: $FS.$M($P, ...)
+          - metavariable-regex: {metavariable: $FS, regex: '^(fs|fsp|fs\.promises|promises|fse)$'}
+          - metavariable-regex: {metavariable: $M, regex: '^(readFile|writeFile|appendFile|createReadStream|createWriteStream|readdir|unlink|rm|rmdir|open|copyFile|rename|mkdir|cp)(Sync)?$'}
+          - focus-metavariable: $P
+      - patterns:
+          - pattern: $M($P, ...)
+          - metavariable-regex: {metavariable: $M, regex: '^(readFile|writeFile|appendFile|createReadStream|createWriteStream|unlink)(Sync)?$'}
+          - focus-metavariable: $P
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.sendFile($P, ...)
+              - pattern: $RES.download($P, ...)
+          - pattern-not: "$RES.sendFile($P, {..., root: $R, ...}, ...)"
+          - pattern-not: "$RES.download($P, $N, {..., root: $R, ...}, ...)"
+          - focus-metavariable: $P
+
+  - id: securecode-js-endereco
+    metadata: {securecode: FLX-004}
+    message: Entrada de fora escolhe o endereço que o servidor chama
+    languages: *js
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: encodeURIComponent(...)
+      # Endereço que já começa com o servidor escrito no código.
+      - &servidor-fixo
+        pattern-either:
+          - patterns:
+              - pattern: $A + $B
+              - metavariable-regex: {metavariable: $A, regex: '^["''`]https?://[^/"''`$\s]+/'}
+          - pattern-regex: '`https?://[^/`$\s]+/[^`]*`'
+          # Constante ou configuração do projeto no começo: `${API_URL}/x`.
+          - pattern-regex: '`\$\{([A-Z][A-Z0-9_]+|(process\.env|import\.meta\.env|config|env|settings)\.[\w.]+|(this\.)?(base|api)U(rl|RL|ri)|urlBase|get(Base|Api)U(rl|RL)\(\))\}/[^`]*`'
+          - patterns:
+              - pattern: $A + $B
+              - metavariable-regex: {metavariable: $A, regex: '^([A-Z][A-Z0-9_]+|(process\.env|config|env|settings)\.[\w.]+) \+ ["''`]/'}
+          # Servidor conferido contra uma lista fixa.
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $U = new URL($V, ...);
+                      ...
+                      if (<... !$L.has($U.$H) ...>) $S
+                      ...
+                  - pattern-inside: |
+                      $U = new URL($V, ...);
+                      ...
+                      if (<... !$L.includes($U.$H) ...>) $S
+                      ...
+              - metavariable-regex: {metavariable: $H, regex: '^(host|hostname|origin)$'}
+              - metavariable-regex: {metavariable: $S, regex: '(?s).{0,2000}\b(return|throw|continue|break)\b'}
+              - pattern-either:
+                  - pattern: $U
+                  - pattern: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($U, ...)
+              - pattern: axios($U, ...)
+              - pattern: axios.$M($U, ...)
+              - pattern: "axios({..., url: $U, ...})"
+              - pattern: got($U, ...)
+              - pattern: got.$M($U, ...)
+              - pattern: http.get($U, ...)
+              - pattern: https.get($U, ...)
+              - pattern: http.request($U, ...)
+              - pattern: https.request($U, ...)
+              - pattern: undici.request($U, ...)
+              - pattern: "http.request({..., host: $U, ...}, ...)"
+              - pattern: "https.request({..., host: $U, ...}, ...)"
+              - pattern: "http.request({..., hostname: $U, ...}, ...)"
+              - pattern: "https.request({..., hostname: $U, ...}, ...)"
+          - metavariable-regex: {metavariable: $U, regex: '^[^{]'}
+          - focus-metavariable: $U
+
+  - id: securecode-js-codigo
+    metadata: {securecode: FLX-005}
+    message: Entrada de fora é executada como código ou modelo de página
+    languages: *js
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+      - patterns:
+          - pattern-either:
+              - pattern: vm.runInNewContext($C, ...)
+              - pattern: vm.runInThisContext($C, ...)
+              - pattern: vm.runInContext($C, ...)
+              - pattern: new vm.Script($C, ...)
+              - pattern: ejs.render($C, ...)
+              - pattern: ejs.compile($C, ...)
+              - pattern: pug.render($C, ...)
+              - pattern: pug.compile($C, ...)
+              - pattern: Handlebars.compile($C, ...)
+              - pattern: handlebars.compile($C, ...)
+              - pattern: nunjucks.renderString($C, ...)
+              - pattern: _.template($C, ...)
+          - focus-metavariable: $C
+
+  - id: securecode-js-pagina
+    metadata: {securecode: FLX-006}
+    message: Entrada de fora chega à página sem escape
+    languages: *js
+    severity: ERROR
+    mode: taint
+    options: &pagina
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+      # O que uma função desconhecida devolve não é a própria entrada.
+      taint_assume_safe_functions: true
+    pattern-propagators:
+      - {patterns: [{pattern: $R}, {pattern: "$T.$F(...)"}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'String($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '$M.replace($A, $T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '$M.replaceAll($A, $T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'decodeURIComponent($T)'}], from: $T, to: $R}
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: encodeURIComponent(...)
+      - pattern: JSON.stringify(...)
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: sanitizeHtml(...)
+      - pattern: validator.escape(...)
+      - patterns:
+          - pattern: $F(...)
+          - metavariable-regex: {metavariable: $F, regex: '(?i)^(_\.escape|he\.(encode|escape)|escape_?html|escapar(html)?)$'}
+      # Objeto vira JSON. A desestruturação "const { x } = ..." não é objeto novo.
+      - patterns:
+          - pattern: "{...}"
+          - pattern-not-inside: "const {...} = $X"
+          - pattern-not-inside: "let {...} = $X"
+          - pattern-not-inside: "var {...} = $X"
+      # res.type('text/plain').send(x) e res.json(x) não viram página.
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.send($H)
+              - pattern: $RES.write($H, ...)
+              - pattern: $RES.end($H, ...)
+          - metavariable-regex: {metavariable: $RES, regex: '^(res|response|reply)(\.(status|code|set|header|type|contentType)\((?!.{0,40}(text/plain|json|csv|''txt)).{1,60}\))*$'}
+          - pattern-not: $RES.send($REQ.body)
+          - focus-metavariable: $H
+      - patterns:
+          - pattern: ctx.body = $H
+          - focus-metavariable: $H
+      - patterns:
+          - pattern: "new Response($H, {..., headers: $HD, ...})"
+          - metavariable-regex: {metavariable: $HD, regex: '(?is).{0,200}text/html'}
+          - focus-metavariable: $H
+
+  - id: securecode-js-redirecionamento
+    metadata: {securecode: FLX-007}
+    message: Entrada de fora escolhe o destino do redirecionamento
+    languages: *js
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - *servidor-fixo
+      - pattern: encodeURIComponent(...)
+      # startsWith('/') não serve: "//outro.com" passa. Vale comparar a origem.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: new URL($V, ...).origin
+              - patterns:
+                  - pattern: $V.startsWith($P)
+                  - metavariable-regex: {metavariable: $P, regex: '^["''`]/[A-Za-z0-9_-]'}
+          - focus-metavariable: $V
+      # Caminho interno escrito no código, com letra depois da barra.
+      - patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^["''`]/[A-Za-z0-9_-]'}
+      - pattern-regex: '`/[A-Za-z0-9_-][^`]*`'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.redirect($U)
+              - pattern: $RES.redirect($C, $U)
+              - pattern: NextResponse.redirect($U, ...)
+              - pattern: redirect($U, ...)
+          - focus-metavariable: $U
+
+  - id: securecode-js-nosql
+    metadata: {securecode: FLX-008}
+    message: Objeto vindo de fora entra no filtro do banco NoSQL
+    languages: *js
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources:
+      # O caminho da URL é sempre texto. Corpo e consulta podem trazer {"$ne": null}.
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.body
+              - pattern: await $REQ.json()
+          - metavariable-regex: {metavariable: $REQ, regex: '^(req|request|ctx\.request)$'}
+    pattern-sanitizers:
+      - *numero
+      - pattern: String(...)
+      - pattern: $V.toString()
+      - pattern: "`...`"
+      - pattern: new ObjectId(...)
+      - pattern: new mongoose.Types.ObjectId(...)
+      - pattern: $E.parse(...)
+      - pattern: $E.parseAsync(...)
+      - pattern: $E.safeParse(...)
+      - pattern: "{$eq: ...}"
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... typeof $V !== "$TIPO" ...>) $S
+                  ...
+              - pattern-inside: |
+                  if (<... typeof $V != "$TIPO" ...>) $S
+                  ...
+          - metavariable-regex: {metavariable: $TIPO, regex: '^(string|number)$'}
+          - metavariable-regex: {metavariable: $S, regex: '(?s).{0,2000}\b(return|throw|continue|break)\b'}
+          - pattern: $V
+      - patterns:
+          - pattern-inside: "if (typeof $V === \"$TIPO\") $S"
+          - metavariable-regex: {metavariable: $TIPO, regex: '^(string|number)$'}
+          - pattern: $V
+    pattern-sinks:
+      - patterns:
+          - pattern: $M.$F($Q, ...)
+          - pattern-not: "$M.$F({..., where: $W, ...}, ...)"
+          - pattern-not: "$M.$F((...) => $R, ...)" # busca em lista
+          - metavariable-regex: {metavariable: $F, regex: '^(findOne|find|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|countDocuments)$'}
+          - focus-metavariable: $Q
+
+  - id: securecode-js-dono
+    metadata: {securecode: AUZ-001}
+    message: Registro buscado pelo identificador da requisição, sem sinal de conferência do dono
+    languages: *js
+    severity: WARNING
+    patterns:
+      - pattern-either:
+          - pattern: $M.findById(<... $REQ.params ...>, ...)
+          - pattern: $M.findByPk(<... $REQ.params ...>, ...)
+          - pattern: $M.findByIdAndUpdate(<... $REQ.params ...>, ...)
+          - pattern: $M.findByIdAndDelete(<... $REQ.params ...>, ...)
+          - pattern: "$M.$F({..., where: {id: <... $REQ.params ...>}, ...})"
+      - pattern-inside: "(..., $REQ, $RES, ...) => { $...CORPO }"
+      - metavariable-regex: {metavariable: $...CORPO, regex: '(?is)^(?!.{0,20000}(\buser|session|sessao|\bauth|usuario|dono|owner|tenant|empresa))'}

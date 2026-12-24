@@ -1,0 +1,250 @@
+# Fluxo da entrada até o uso perigoso, em Go (net/http, Gin, Echo, Chi, Gorilla).
+# Regras próprias do SecureCode. Títulos e correções ficam em .securecode/guard/fluxo.mjs.
+rules:
+  - id: securecode-go-sql
+    metadata: {securecode: FLX-001}
+    message: Entrada de fora chega a uma consulta SQL
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    options: &opcoes
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+    pattern-sources: &entrada
+      - patterns:
+          - pattern-either:
+              - pattern: $R.URL.Query()
+              - pattern: $R.URL.RawQuery
+              - pattern: $R.URL.Path
+              - pattern: $R.FormValue(...)
+              - pattern: $R.PostFormValue(...)
+              - pattern: $R.PathValue(...)
+              - pattern: $R.Header.Get(...)
+              - pattern: $R.Cookie(...)
+              - pattern: $R.Body
+              - pattern: $R.Form
+              - pattern: $R.PostForm
+          - metavariable-regex: {metavariable: $R, regex: '^(r|req|request|c\.Request)$'}
+      - pattern: chi.URLParam(...)
+      - pattern: mux.Vars(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $C.Query("...")
+              - pattern: $C.Param(...)
+              - pattern: $C.PostForm(...)
+              - pattern: $C.QueryParam(...)
+              - pattern: $C.GetHeader(...)
+              - pattern: $C.DefaultQuery(...)
+          - metavariable-regex: {metavariable: $C, regex: '^(c|ctx)$'}
+      # Corpo lido para dentro de uma variável.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: json.NewDecoder($R.Body).Decode(&$B)
+              - pattern: c.ShouldBindJSON(&$B)
+              - pattern: c.BindJSON(&$B)
+              - pattern: c.ShouldBind(&$B)
+              - pattern: c.Bind(&$B)
+          - focus-metavariable: $B
+    pattern-sanitizers:
+      - &numero
+        pattern-either:
+          - pattern: strconv.Atoi(...)
+          - pattern: strconv.ParseInt(...)
+          - pattern: strconv.ParseFloat(...)
+          - pattern: uuid.Parse(...)
+          - pattern: len(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Query($Q, ...)
+              - pattern: $DB.QueryRow($Q, ...)
+              - pattern: $DB.Exec($Q, ...)
+              - pattern: $DB.Prepare($Q)
+              - pattern: $DB.Raw($Q, ...)
+          - metavariable-regex: {metavariable: $DB, regex: '^(?!(c|ctx|r\.URL|req\.URL)$)'}
+          - focus-metavariable: $Q
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.QueryContext($CTX, $Q, ...)
+              - pattern: $DB.QueryRowContext($CTX, $Q, ...)
+              - pattern: $DB.ExecContext($CTX, $Q, ...)
+              - pattern: $DB.PrepareContext($CTX, $Q)
+          - focus-metavariable: $Q
+      # GORM: texto na condição ou na ordenação.
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Order($Q)
+              - patterns:
+                  - pattern: $DB.Where($Q, ...)
+                  - pattern-not-inside: | # struct como filtro vira parâmetro
+                      var $Q $T
+                      ...
+                  - metavariable-regex: {metavariable: $Q, regex: '(?s)^(\w+$|.{0,2000}["`]\s*\+|fmt\.Sprintf)'}
+          - focus-metavariable: $Q
+      # pgx: o contexto vem primeiro.
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.Query($CTX, $Q, ...)
+              - pattern: $DB.QueryRow($CTX, $Q, ...)
+              - pattern: $DB.Exec($CTX, $Q, ...)
+          - metavariable-regex: {metavariable: $CTX, regex: '^(ctx|c|context\..*|r\.Context\(\))$'}
+          - focus-metavariable: $Q
+
+  - id: securecode-go-comando
+    metadata: {securecode: FLX-002}
+    message: Entrada de fora chega a um comando do sistema
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: exec.Command($C, ...)
+              - pattern: exec.CommandContext($X, $C, ...)
+          - focus-metavariable: $C
+      - patterns:
+          - pattern-either:
+              - pattern: exec.Command($S, "$OP", $C, ...)
+              - pattern: exec.CommandContext($X, $S, "$OP", $C, ...)
+          - metavariable-regex: {metavariable: $OP, regex: '^(-c|/c|/C)$'}
+          - focus-metavariable: $C
+
+  - id: securecode-go-caminho
+    metadata: {securecode: FLX-003}
+    message: Entrada de fora chega a um caminho de arquivo
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: filepath.Base(...)
+      - pattern: path.Base(...)
+      # O valor conferido fica limpo dali em diante.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: filepath.IsLocal($V)
+              - pattern: strings.HasPrefix($V, ...)
+          - focus-metavariable: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.Open($P)
+              - pattern: os.OpenFile($P, ...)
+              - pattern: os.Create($P)
+              - pattern: os.ReadFile($P)
+              - pattern: os.WriteFile($P, ...)
+              - pattern: os.Remove($P)
+              - pattern: os.RemoveAll($P)
+              - pattern: http.ServeFile($W, $R, $P)
+              - pattern: c.File($P)
+          - focus-metavariable: $P
+
+  - id: securecode-go-endereco
+    metadata: {securecode: FLX-004}
+    message: Entrada de fora escolhe o endereço que o servidor chama
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: url.QueryEscape(...)
+      - pattern: url.PathEscape(...)
+      - &servidor-fixo
+        patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^"https?://[^/"\s]+/'}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Get($U)
+              - pattern: http.Head($U)
+              - pattern: http.Post($U, ...)
+              - pattern: http.PostForm($U, ...)
+              - pattern: http.NewRequest($M, $U, ...)
+              - pattern: client.Get($U)
+              - pattern: cliente.Get($U)
+              - pattern: http.NewRequestWithContext($X, $M, $U, ...)
+          - focus-metavariable: $U
+
+  - id: securecode-go-pagina
+    metadata: {securecode: FLX-006}
+    message: Entrada de fora chega à página sem escape
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    options:
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+      # O que uma função desconhecida devolve não é a própria entrada.
+      taint_assume_safe_functions: true
+    pattern-propagators:
+      - {patterns: [{pattern: $R}, {pattern: 'fmt.Sprintf(..., $T, ...)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'string($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '[]byte($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'strings.ReplaceAll($A, $B, $T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'strings.Replace($A, $B, $T, $N)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'strings.TrimSpace($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'strings.ToUpper($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'strings.ToLower($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '$T.Get(...)'}], from: $T, to: $R}
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: html.EscapeString(...)
+      - pattern: template.HTMLEscapeString(...)
+      - pattern: url.QueryEscape(...)
+      - pattern: json.Marshal(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fmt.Fprintf($W, $F, ..., $H, ...)
+              - pattern: fmt.Fprint($W, ..., $H, ...)
+              - pattern: fmt.Fprintln($W, ..., $H, ...)
+              - pattern: io.WriteString($W, $H)
+          - pattern-not-regex: Fprintf\(\w+, "[^"%]*(%d[^"%]*)+"
+          - metavariable-regex: {metavariable: $W, regex: '^(w|rw|res|writer|c\.Writer)$'}
+          - focus-metavariable: $H
+      - patterns:
+          - pattern: w.Write([]byte($H))
+          - focus-metavariable: $H
+      - patterns:
+          - pattern: c.HTML($S, $H) # Echo
+          - focus-metavariable: $H
+      - pattern: template.HTML(...)
+      - pattern: template.JS(...)
+
+  - id: securecode-go-redirecionamento
+    metadata: {securecode: FLX-007}
+    message: Entrada de fora escolhe o destino do redirecionamento
+    languages: [go]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - *servidor-fixo
+      - pattern: url.QueryEscape(...)
+      - pattern: $R.URL.Path # o roteador já normaliza
+      - patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^"/[A-Za-z0-9_-]'}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: http.Redirect($W, $R, $U, ...)
+              - pattern: c.Redirect($S, $U)
+          - focus-metavariable: $U

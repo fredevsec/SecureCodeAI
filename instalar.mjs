@@ -7,6 +7,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+// No Windows, um git.exe dentro do projeto seria executado no lugar do verdadeiro.
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const KIT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'kit');
 const MANIFESTO = '.securecode/manifesto.json';
 const INICIO = '<!-- securecode:inicio (bloco gerado, não edite) -->';
@@ -107,7 +110,7 @@ function porBloco(texto, bloco, relativo) {
 // Só a forma exata que o kit grava. Um comando da pessoa que também chama o hook fica como está.
 const ehNosso = (h) => typeof h?.command === 'string' && (Array.isArray(h.args)
   ? /(?:^|[\\/])node(?:\.exe)?$/i.test(h.command) && h.args.length === 2 && String(h.args[0]).endsWith(`/${MARCA}`) && ['claude', 'codex'].includes(h.args[1])
-  : /^node -e "try\{const r=require\('child_process'\)[^\n]*\}" codex$/.test(h.command) && h.command.includes(MARCA));
+  : /^node -e "try\{(?:process\.env\.NoDefaultCurrentDirectoryInExePath='1';)?const r=require\('child_process'\)[^\n]*\}" codex$/.test(h.command) && h.command.includes(MARCA));
 
 function tirarHooks(config, relativo, manterVazio = false) {
   if (config.hooks === undefined) return;

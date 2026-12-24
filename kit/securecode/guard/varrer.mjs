@@ -3,8 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { RAIZ, analisar, achadoArquivoSecreto, achadoNaoLido, ehArquivoSecreto, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
+import { RAIZ, analisar, achadoArquivoSecreto, achadoNaoLido, chamadoDireto, ehArquivoSecreto, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
 import { EXT_CODIGO, EXT_TEXTO } from './regras.mjs';
 
 const LIMITE = 5 * 1024 * 1024;
@@ -183,13 +182,7 @@ function principal(args) {
   return bloqueios ? 1 : 0;
 }
 
-function chamadoDireto() {
-  // Importado pelo hook, argv[1] pode ser só o nome do agente.
-  const p = process.argv[1];
-  return Boolean(p && fs.existsSync(p) && fs.realpathSync.native(fileURLToPath(import.meta.url)) === fs.realpathSync.native(p));
-}
-
-if (chamadoDireto()) {
+if (chamadoDireto(import.meta.url)) {
   try {
     process.exitCode = principal(process.argv.slice(2));
   } catch (erro) {

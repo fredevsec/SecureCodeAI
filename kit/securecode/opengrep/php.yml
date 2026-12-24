@@ -1,0 +1,272 @@
+# Fluxo da entrada até o uso perigoso, em PHP e Laravel.
+# Regras próprias do SecureCode. Títulos e correções ficam em .securecode/guard/fluxo.mjs.
+rules:
+  - id: securecode-php-sql
+    metadata: {securecode: FLX-001}
+    message: Entrada de fora chega a uma consulta SQL
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options: &opcoes
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+    pattern-sources: &entrada
+      - pattern: $_GET
+      - pattern: $_POST
+      - pattern: $_REQUEST
+      - pattern: $_COOKIE
+      - pattern: $_FILES
+      - pattern: file_get_contents('php://input')
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ->input(...)
+              - pattern: $REQ->query(...)
+              - pattern: $REQ->get(...)
+              - pattern: $REQ->post(...)
+              - pattern: $REQ->all()
+              - pattern: $REQ->header(...)
+              - pattern: $REQ->cookie(...)
+              - pattern: $REQ->getContent()
+          - metavariable-regex: {metavariable: $REQ, regex: '^(\$request|request\(\))$'}
+      - pattern: request("...")
+      - patterns:
+          - pattern: $REQ->$CAMPO
+          - metavariable-regex: {metavariable: $REQ, regex: '^\$request$'}
+          - metavariable-regex: {metavariable: $CAMPO, regex: '^(?!(user|session|route|method|ip|server|attributes|isMethod|validated|validate|expectsJson|wantsJson|has|filled|boolean|integer|date|enum)$)'}
+    pattern-sanitizers:
+      - pattern: mysqli_real_escape_string(...)
+      - pattern: $DB->real_escape_string(...)
+      - pattern: $DB->quote(...)
+      - &numero
+        pattern-either:
+          - pattern: intval(...)
+          - pattern: floatval(...)
+          - pattern: (int) $X
+          - pattern: (float) $X
+          - pattern: (bool) $X
+          - pattern: filter_var($X, FILTER_VALIDATE_INT, ...)
+          # Valor conferido contra uma lista fixa.
+          - pattern: "in_array($V, $L, true) ? $V : $D"
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      if (<... !in_array($V, $L, ...) ...>) { ... exit; }
+                      ...
+                  - pattern-inside: |
+                      if (<... !in_array($V, $L, ...) ...>) { ... exit(...); }
+                      ...
+                  - pattern-inside: |
+                      if (<... !in_array($V, $L, ...) ...>) { ... return ...; }
+                      ...
+                  - pattern-inside: |
+                      if (<... !in_array($V, $L, ...) ...>) { ... throw $E; }
+                      ...
+                  - pattern-inside: |
+                      if (<... !in_array($V, $L, ...) ...>) { ... abort(...); }
+                      ...
+              - pattern: $V
+          - patterns:
+              - pattern-inside: "if (in_array($V, $L, ...)) { ... }"
+              - pattern: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: mysqli_query($C, $Q, ...)
+              - pattern: pg_query($C, $Q)
+              - pattern: $DB->query($Q, ...)
+              - pattern: $DB->exec($Q)
+              - pattern: $DB->prepare($Q, ...)
+              - pattern: $DB->whereRaw($Q, ...)
+              - pattern: $DB->orderByRaw($Q, ...)
+              - pattern: $DB->selectRaw($Q, ...)
+              - pattern: $DB->havingRaw($Q, ...)
+              - pattern: DB::raw($Q)
+              - pattern: DB::select($Q, ...)
+              - pattern: DB::statement($Q, ...)
+              - pattern: DB::unprepared($Q)
+          - focus-metavariable: $Q
+
+  - id: securecode-php-comando
+    metadata: {securecode: FLX-002}
+    message: Entrada de fora chega a um comando do sistema
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: escapeshellarg(...)
+    pattern-sinks:
+      - pattern: exec(...)
+      - pattern: shell_exec(...)
+      - pattern: system(...)
+      - pattern: passthru(...)
+      - pattern: popen(...)
+      - patterns:
+          - pattern: proc_open($C, ...)
+          - pattern-not: proc_open([...], ...)
+          - focus-metavariable: $C
+
+  - id: securecode-php-caminho
+    metadata: {securecode: FLX-003}
+    message: Entrada de fora chega a um caminho de arquivo
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: basename(...)
+      # O valor conferido contra a pasta permitida fica limpo dali em diante.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: str_starts_with($V, ...)
+              - pattern: strpos($V, ...)
+              - pattern: strncmp($V, ...)
+          - focus-metavariable: $V
+    pattern-sinks:
+      - pattern: include(...)
+      - pattern: include_once(...)
+      - pattern: require(...)
+      - pattern: require_once(...)
+      - patterns:
+          - pattern-either:
+              - pattern: file_get_contents($P, ...)
+              - pattern: file_put_contents($P, ...)
+              - pattern: fopen($P, ...)
+              - pattern: readfile($P, ...)
+              - pattern: file($P, ...)
+              - pattern: unlink($P, ...)
+              - pattern: move_uploaded_file($O, $P)
+              - pattern: response()->download($P, ...)
+              - pattern: response()->file($P, ...)
+              - pattern: Storage::download($P, ...)
+              - pattern: Storage::get($P)
+              - pattern: Storage::put($P, ...)
+              - pattern: Storage::delete($P)
+          - focus-metavariable: $P
+
+  - id: securecode-php-endereco
+    metadata: {securecode: FLX-004}
+    message: Entrada de fora escolhe o endereço que o servidor chama
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: urlencode(...)
+      - pattern: rawurlencode(...)
+      - &servidor-fixo
+        patterns:
+          - pattern: $A . $B
+          - metavariable-regex: {metavariable: $A, regex: '^["'']https?://[^/"''\s]+/'}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: curl_init($U)
+              - pattern: curl_setopt($C, CURLOPT_URL, $U)
+              - pattern: Http::get($U, ...)
+              - pattern: Http::post($U, ...)
+          - focus-metavariable: $U
+
+  - id: securecode-php-codigo
+    metadata: {securecode: FLX-005}
+    message: Entrada de fora é executada como código ou modelo de página
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: assert(...)
+      - pattern: create_function(...)
+      - pattern: Blade::render(...)
+
+  - id: securecode-php-pagina
+    metadata: {securecode: FLX-006}
+    message: Entrada de fora chega à página sem escape
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options:
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+      # O que uma função desconhecida devolve não é a própria entrada.
+      taint_assume_safe_functions: true
+    pattern-propagators:
+      - {patterns: [{pattern: $R}, {pattern: 'sprintf(..., $T, ...)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'trim($T, ...)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'str_replace($A, $T, $B)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'ucfirst($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'stripslashes($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'implode($A, $T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'nl2br($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'urldecode($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'strtoupper($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'strtolower($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'str_replace($A, $B, $T)'}], from: $T, to: $R}
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: htmlspecialchars(...)
+      - pattern: htmlentities(...)
+      - pattern: e(...)
+      - pattern: json_encode(...)
+      - pattern: urlencode(...)
+      - pattern: rawurlencode(...)
+      - pattern: count(...)
+      - pattern: strlen(...)
+    pattern-sinks:
+      - pattern: echo ...;
+      - pattern: print(...);
+      - pattern: printf(...)
+
+  - id: securecode-php-redirecionamento
+    metadata: {securecode: FLX-007}
+    message: Entrada de fora escolhe o destino do redirecionamento
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: urlencode(...)
+      - pattern: rawurlencode(...)
+      - patterns:
+          - pattern: $A . $B
+          - metavariable-regex: {metavariable: $A, regex: '^["''](Location:\s*)?(https?://[^/"''\s]+/|/[A-Za-z0-9_-])'}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: header($U, ...)
+              - pattern: redirect($U, ...)
+              - pattern: redirect()->to($U, ...)
+              - pattern: redirect()->away($U, ...)
+              - pattern: Redirect::to($U, ...)
+          - focus-metavariable: $U
+
+  - id: securecode-php-objeto
+    metadata: {securecode: FLX-009}
+    message: Entrada de fora é desserializada em objeto
+    languages: [php]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sinks:
+      - patterns:
+          - pattern: unserialize($D, ...)
+          - pattern-not: "unserialize($D, ['allowed_classes' => false])"
+          - focus-metavariable: $D

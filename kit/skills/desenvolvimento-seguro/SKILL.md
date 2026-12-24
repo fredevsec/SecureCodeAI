@@ -7,7 +7,7 @@ description: Ciclo de desenvolvimento seguro (OWASP SAMM + SSDLC) para web, API 
 
 Cada etapa acompanha o tamanho da mudança. Numa linha, cada uma pode ser uma frase. Nenhuma é pulada.
 
-1. **Requisitos.** O que muda, dado tocado, quem pode usar, o que não pode acontecer. Transforme cada "não pode" em um requisito que dê para testar.
+1. **Requisitos.** O que muda, dado tocado, quem pode usar, o que não pode acontecer. Transforme cada "não pode" em um requisito que dê para testar. Cite os requisitos do ASVS que valem para a mudança (`node .securecode/guard/asvs.mjs --nivel 2 --capitulo V6`, ou `--buscar`). Nível 1 é o mínimo, 2 é o alvo de quem trata dado pessoal ou dinheiro, 3 é para risco alto.
 2. **Ameaças.** STRIDE mais abuso do negócio, cada ameaça com a defesa. Função nova com login, dinheiro, dado pessoal, upload ou integração: use a skill `modelar-ameacas`.
 3. **Design.** Leia a regra da área em `.securecode/regras/`. Diga onde valida, onde confere permissão, onde fica o segredo e como falha.
 4. **Implementação.** Comece pela defesa: esquema de entrada, permissão, depois a função. Use os recursos do framework. Conferiu a API da biblioteca na documentação da versão instalada?
@@ -29,7 +29,7 @@ Antes da primeira função, deixe pronto: `.gitignore` com `.env`, configuraçã
 | Ameaças | |
 | Design | |
 | Implementação | |
-| Verificação | testes: N passaram, N falharam. Varredura: N bloqueios. Revisão: |
+| Verificação | testes: N passaram, N falharam. Varredura: N bloqueios. Fluxo: N bloqueios ou não rodou. ASVS: requisitos conferidos. Revisão: |
 | Liberação | |
 | Operação | |
 

@@ -4,9 +4,11 @@
 - Node 22 ou mais novo, só biblioteca padrão. Sem dependência e sem acesso à rede.
 - Trava falha fechada: qualquer erro no hook sai com código 2.
 - Regra nova em `kit/securecode/guard/regras.mjs` exige, em `testes/regras.test.mjs`, um caso que acusa e um caso seguro parecido que passa. Repetição com limite, para texto hostil não travar.
+- Regra nova em `kit/securecode/opengrep/` exige, em `testes/fluxo/`, a linha falha marcada com `FALHA FLX-000` e a versão segura ao lado. Escreva a regra do zero: as prontas do Semgrep e do Opengrep têm licença restrita.
+- `kit/securecode/asvs/` é CC BY-SA 4.0. Mantenha a atribuição.
 - Achado nunca mostra o valor encontrado.
 - Segredo falso em teste é montado em partes, como em `testes/apoio.mjs`.
 - Ação de CI só com SHA completo. Ferramenta baixada só com SHA-256.
 - Mudou a superfície de ataque? Atualize `docs/modelo-de-ameacas.md`.
 - Texto em português do Brasil, curto. Nunca prometa "sem vulnerabilidades".
-- Rode `node --test "testes/*.test.mjs"` e informe o resultado real. Commit, push e PR só com pedido.
+- Rode `node --test "testes/*.test.mjs"` e informe o resultado real. Sem o Opengrep no PATH, os testes de fluxo são pulados: diga isso. Commit, push e PR só com pedido.

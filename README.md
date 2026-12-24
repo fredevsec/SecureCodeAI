@@ -2,7 +2,7 @@
 
 ![SecureCodeAI recusa um SQL montado com texto variável e aceita a versão com parâmetros](docs/capa.png)
 
-Kit que faz o **Claude Code** e o **Codex** desenvolverem com segurança desde o primeiro arquivo, em web, API e mobile. Segue OWASP SAMM v2 e um ciclo de desenvolvimento seguro (SSDLC).
+Kit que faz o **Claude Code** e o **Codex** desenvolverem com segurança desde o primeiro arquivo, em web, API e mobile. Segue OWASP SAMM v2, um ciclo de desenvolvimento seguro (SSDLC) e os 345 requisitos do OWASP ASVS 5.0.0, em português.
 
 Você instala no projeto. A partir daí o agente recebe as regras, passa por travas ao gravar e ao rodar comandos, e o GitHub confere tudo de novo.
 
@@ -34,7 +34,7 @@ A conferência no commit vale só no clone em que você rodou `--git-hooks`. Em 
 
 1. **Claude Code** 2.1.295 ou mais novo: abra o projeto e aceite a confiança na pasta. Em versão anterior, uma falha da própria trava deixa a ação passar.
 2. **Codex:** confie no projeto e aprove os hooks com `/hooks`. Sem isso eles **não rodam**. Repita quando o kit mudar os hooks.
-3. **GitHub:** na proteção da branch principal, exija PR, uma aprovação, **Require review from Code Owners** e os quatro testes do fluxo SecureCode. Sem a opção de Code Owners, o `CODEOWNERS` só sugere revisor. O fluxo confere envio direto em `main` e `master`: com outro nome, ajuste `branches`.
+3. **GitHub:** na proteção da branch principal, exija PR, uma aprovação, **Require review from Code Owners** e os cinco testes do fluxo SecureCode. Sem a opção de Code Owners, o `CODEOWNERS` só sugere revisor. O fluxo confere envio direto em `main` e `master`: com outro nome, ajuste `branches`.
 4. Crie `.github/CODEOWNERS`, trocando `@sua-conta`:
 
    ```
@@ -61,15 +61,15 @@ A conferência no commit vale só no clone em que você rodou `--git-hooks`. Em 
 | Instruções | `AGENTS.md`, regras por área e skills: requisitos, ameaças, design, teste de abuso | O modelo pode errar |
 | Travas do agente | Recusam código inseguro, segredo, leitura de `.env` e comando perigoso. Conferem de novo no fim do turno | Acham padrão conhecido. Dá para contornar |
 | Commit | Confere as linhas preparadas | `--no-verify` pula, e `git merge` sem conflito não passa por ele |
-| GitHub | Regras do kit, gitleaks, OSV-Scanner e Semgrep | Só barra se for obrigatório na branch |
+| GitHub | Regras do kit, fluxo de dados com Opengrep, gitleaks, OSV-Scanner e Semgrep | Só barra se for obrigatório na branch |
 
 | Etapa do SSDLC | Função do SAMM | Onde está no kit |
 |---|---|---|
-| Requisitos | Governança e Design | `AGENTS.md`, skill `desenvolvimento-seguro` |
+| Requisitos | Governança e Design | `AGENTS.md`, skill `desenvolvimento-seguro`, consulta ao ASVS |
 | Ameaças | Design | skill `modelar-ameacas`, `.securecode/modelos/` |
 | Design | Design | `.securecode/regras/` |
 | Implementação | Implementação | regras por área e travas |
-| Verificação | Verificação | varredura, testes de abuso, skill `revisar-seguranca`, CI |
+| Verificação | Verificação | varredura, fluxo de dados, testes de abuso, skills `revisar-seguranca` e `verificar-asvs`, CI |
 | Liberação | Implementação | confirmação de push, PR e deploy |
 | Operação | Operações | `entrega.md`, varredura semanal |
 
@@ -77,7 +77,7 @@ Regras por área: web, API, autenticação, dados e LGPD, mobile (Android, iOS, 
 
 ## Uso no dia a dia
 
-Peça normalmente. O agente começa por requisitos e ameaças e fecha com o quadro SAMM + SSDLC. Para chamar uma etapa: `/modelar-ameacas` ou `/revisar-seguranca` no Claude Code, `$modelar-ameacas` no Codex.
+Peça normalmente. O agente começa por requisitos e ameaças e fecha com o quadro SAMM + SSDLC. Para chamar uma etapa: `/modelar-ameacas`, `/revisar-seguranca` ou `/verificar-asvs` no Claude Code, `$modelar-ameacas` no Codex.
 
 Varredura manual:
 
@@ -89,17 +89,39 @@ Outros modos: `--tudo`, `--preparados`, `--base main` e `--json`.
 
 **Alarme falso:** ponha na linha, ou na anterior, `securecode-ignorar REG-000: motivo`, com motivo de 10 letras ou mais. O agente precisa da sua confirmação para fazer isso no Claude, e no Codex só você faz. Para uma pasta de código de terceiros, use `ignorar` em `.securecode/config.json`, com barra no fim: `"vendor/"`. Pasta ignorada não esconde arquivo de segredo: para isso, liste o caminho exato. A saída sempre mostra o que foi ignorado e dispensado.
 
+### Requisitos do OWASP ASVS
+
+```powershell
+node .securecode/guard/asvs.mjs --nivel 2 --capitulo V8
+```
+
+Também busca por texto: `--buscar senha`. Para verificar o projeto inteiro, peça `/verificar-asvs` ao agente. Ele cria a ficha `docs/seguranca/asvs.md`, em que cada "Atende" precisa apontar arquivo e linha. `--conferir` recusa requisito que falta, prova que não existe, comentário e arquivo do kit ou do agente. Se a prova basta, quem julga é a revisão. A ficha não é certificação: a OWASP não certifica aplicações.
+
+### Fluxo de dados com o Opengrep
+
+As travas olham um trecho por vez. O [Opengrep](https://github.com/opengrep/opengrep) segue a entrada do usuário de um arquivo a outro, até o SQL, o comando, o arquivo ou o endereço em que ela vira falha. As regras são do kit e ficam em `.securecode/opengrep/`: JavaScript, TypeScript, Python, PHP, Java, Go e Kotlin.
+
+No GitHub ele já roda, com versão e SHA-256 fixos. No seu computador é opcional: baixe da [página de versões](https://github.com/opengrep/opengrep/releases), confira o SHA-256, ponha no PATH e rode:
+
+```powershell
+node .securecode/guard/fluxo.mjs
+```
+
+Ele confere o repositório inteiro, também no PR. Sair com código 2 quer dizer que a análise não rodou, não que passou. `AUZ-001` é só aviso: aponta registro buscado sem sinal de conferência do dono.
+
 ## Limites conhecidos
 
 - No Claude Code, a leitura de `.env` é recusada nas ferramentas de leitura e busca e nos comandos comuns. No Codex, nos comandos e nas ferramentas MCP.
 - Em ferramenta MCP, a trava procura caminho e texto pelos nomes usuais dos campos. Formato fora do comum só é conferido no fim do turno.
 - Submódulo e repositório git dentro do projeto não são lidos. A varredura avisa.
-- As travas olham texto. Senha só com letras, código disfarçado, dado que atravessa vários arquivos e falha de lógica passam por elas.
+- As travas olham texto. Senha só com letras, código disfarçado e falha de lógica passam por elas.
 - O fim do turno confere o que não teve commit e os commits à frente da branch principal. Commit direto na principal, sem repositório remoto, só é visto no próprio commit e no GitHub.
 - Comando de terminal é conferido por padrão de texto. A barreira real é o sandbox do agente. No Codex, prefira `workspace-write` com aprovação sob pedido.
 - No PR, a varredura usa o kit da branch de destino. O próprio fluxo em `.github/` ainda pode ser mudado pelo PR: por isso o `CODEOWNERS`.
 - Arquivo de dados com mais de 5 MB (JSON, CSV, SQL) não é lido. A varredura avisa, mas não reprova. Código desse tamanho reprova.
 - Se a varredura do fim do turno passar do tempo, o Claude Code segue sem ela.
+- O fluxo de dados acha caminhos que as regras conhecem. Swift, Dart, C# e Ruby ficam só com as outras camadas. Função de validação com nome próprio, e rota do Flask que mistura número e texto (`/<int:id>/<nome>`), podem gerar alarme falso, e conferência mal feita (`startsWith` ou lista consultada sem recusar) pode passar. Parâmetro de view do Django e de rota do Laravel, `?.let` do Kotlin e resposta escrita por função própria não são seguidos.
+- O Opengrep pula por padrão pasta de teste e de terceiro. O programa do kit lista o que não foi lido, mas arquivo Java com erro de sintaxe pode ser lido só em parte sem aviso.
 - O Semgrep do CI baixa as regras do registro dele a cada execução. O código não é enviado.
 
 ## Desenvolver o kit
@@ -112,4 +134,4 @@ O conteúdo instalado fica em `kit/`. Veja [AGENTS.md](AGENTS.md), [as ameaças 
 
 ## Licença
 
-[MIT](LICENSE).
+[MIT](LICENSE), menos o texto do ASVS em `kit/securecode/asvs/`, que é da OWASP, com tradução de Frederico Monteiro, e segue a [CC BY-SA 4.0](kit/securecode/asvs/LICENCA.md). O Opengrep não vem no kit: é um programa à parte, sob LGPL-2.1.

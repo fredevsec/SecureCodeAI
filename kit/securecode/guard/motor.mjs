@@ -4,6 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REGRAS } from './regras.mjs';
 
+// No Windows, um git.exe dentro do projeto seria executado no lugar do verdadeiro. Vale também para os programas chamados daqui.
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 export const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const IGNORAR = /securecode-ignorar[ \t]+([A-Z]{3}-\d{3})(?:[ \t]*:[ \t]*(\S[^\n]{9,}))?/;
@@ -17,6 +20,12 @@ const EXT_CERQUILHA = new Set(['py', 'rb', 'yml', 'yaml', 'sh', 'tf', 'toml', 'p
 // Mudou aqui? Mude também NOME_SECRETO, em comandos.mjs.
 const ARQUIVO_SECRETO = /^(?:\.env(?:\..+)?|.+\.env|.+\.(?:pem|p12|pfx|jks|keystore|p8|mobileprovision)|id_(?:rsa|dsa|ecdsa|ed25519)|\.netrc|\.pypirc|key\.properties|service-?account.*\.json|.*-credentials\.json|credentials\.json)$/i;
 const ARQUIVO_EXEMPLO = /\.(?:example|exemplo|sample|template|dist)$|^(?:example|exemplo|sample)\.env$/i;
+
+// Importado pelo hook, argv[1] pode ser só o nome do agente.
+export function chamadoDireto(url) {
+  const p = process.argv[1];
+  return Boolean(p && fs.existsSync(p) && fs.realpathSync.native(fileURLToPath(url)) === fs.realpathSync.native(p));
+}
 
 export const barras = (p) => String(p).replace(/\\/g, '/');
 
@@ -184,7 +193,7 @@ function intersecta(linhas, ini, fim) {
 }
 
 // A dispensa vale na mesma linha ou na anterior, para uma regra só e com motivo escrito.
-function dispensada(id, lista, i) {
+export function dispensada(id, lista, i) {
   for (const linha of [lista[i], lista[i - 1]]) {
     const m = linha && IGNORAR.exec(linha);
     if (m && m[1] === id && m[2]) return true;

@@ -1,0 +1,120 @@
+# Fluxo da entrada até o uso perigoso, em Kotlin: dado de outro app (Android) e rota do Spring.
+# Regras próprias do SecureCode. Títulos e correções ficam em .securecode/guard/fluxo.mjs.
+rules:
+  - id: securecode-kt-sql
+    metadata: {securecode: FLX-001}
+    message: Entrada de fora chega a uma consulta SQL
+    languages: [kotlin]
+    severity: ERROR
+    mode: taint
+    options: &opcoes
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+    pattern-sources: &entrada
+      - pattern: $I.getStringExtra(...)
+      - pattern: $I.getParcelableExtra(...)
+      - pattern: intent.extras
+      - pattern: intent?.extras
+      - pattern: $U.getQueryParameter(...)
+      - pattern: $U.lastPathSegment
+      - pattern: intent.data
+      - pattern: intent.dataString
+      - pattern: request.getParameter(...)
+      - patterns:
+          - pattern-either:
+              - pattern: "fun $F(..., @RequestParam $P: String, ...): $R { ... }"
+              - pattern: "fun $F(..., @PathVariable $P: String, ...): $R { ... }"
+              - pattern: "fun $F(..., @RequestParam $P: String, ...) { ... }"
+              - pattern: "fun $F(..., @PathVariable $P: String, ...) { ... }"
+              - pattern: "fun $F(..., @RequestParam(...) $P: String, ...): $R { ... }"
+              - pattern: "fun $F(..., @PathVariable(...) $P: String, ...): $R { ... }"
+              - pattern: "fun $F(..., @RequestParam $P: String, ...): $R = $E"
+              - pattern: "fun $F(..., @PathVariable $P: String, ...): $R = $E"
+              - pattern: "fun $F(..., @RequestParam $P: String, ...) = $E"
+              - pattern: "fun $F(..., @PathVariable $P: String, ...) = $E"
+          - focus-metavariable: $P
+    pattern-sanitizers:
+      - &numero
+        pattern-either:
+          - pattern: $X.toInt()
+          - pattern: $X.toIntOrNull()
+          - pattern: $X.toLong()
+          - pattern: $X.toLongOrNull()
+          - pattern: UUID.fromString(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.rawQuery($Q, ...)
+              - pattern: $DB.execSQL($Q, ...)
+              - pattern: SimpleSQLiteQuery($Q, ...)
+              - pattern: jdbcTemplate.query($Q, ...)
+              - pattern: jdbcTemplate.queryForList($Q, ...)
+              - pattern: $S.executeQuery($Q)
+              - pattern: $S.createNativeQuery($Q, ...)
+          - focus-metavariable: $Q
+
+  - id: securecode-kt-caminho
+    metadata: {securecode: FLX-003}
+    message: Entrada de fora chega a um caminho de arquivo
+    languages: [kotlin]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: File($X).name
+      # O valor conferido contra a pasta permitida fica limpo dali em diante.
+      - by-side-effect: true
+        patterns:
+          - pattern: $V.startsWith(...)
+          - focus-metavariable: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: openFileOutput($P, ...)
+              - pattern: FileInputStream($P)
+              - pattern: FileOutputStream($P, ...)
+              - pattern: File($D, $P).$M(...)
+              - pattern: File($P).$M(...)
+          - focus-metavariable: $P
+
+  - id: securecode-kt-outro-app
+    metadata: {securecode: FLX-010}
+    message: Dado de outro app abre página ou tela dentro deste
+    languages: [kotlin]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^"https://[^/"\s]+/'}
+      - pattern-regex: '"https://[^/"$\s]+/[^"]*"'
+      # Dado extra num Intent para tela deste app.
+      - pattern: Intent($CTX, $TELA::class.java).putExtra(...)
+      # Endereço conferido por igualdade com uma lista fixa.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $L.contains(Uri.parse($V).host)
+              - pattern: Uri.parse($V).host in $L
+              - pattern: Uri.parse($V).host !in $L
+              - pattern: Uri.parse($V).host == $L
+              - pattern: Uri.parse($V).host != $L
+          - focus-metavariable: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $W.loadUrl($U, ...)
+              - pattern: $W.loadData($U, ...)
+              - pattern: $W.loadDataWithBaseURL($B, $U, ...)
+              - pattern: $W.evaluateJavascript($U, ...)
+              - pattern: Intent.parseUri($U, ...)
+              - pattern: startActivity($U)
+              - pattern: sendBroadcast($U)
+          - focus-metavariable: $U

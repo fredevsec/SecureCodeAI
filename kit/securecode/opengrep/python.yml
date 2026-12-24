@@ -1,0 +1,492 @@
+# Fluxo da entrada até o uso perigoso, em Python (Flask, Django, FastAPI).
+# Regras próprias do SecureCode. Títulos e correções ficam em .securecode/guard/fluxo.mjs.
+rules:
+  - id: securecode-py-sql
+    metadata: {securecode: FLX-001}
+    message: Entrada de fora chega a uma consulta SQL
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: &opcoes
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+    pattern-sources: &entrada
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.args
+              - pattern: $REQ.form
+              - pattern: $REQ.values
+              - pattern: $REQ.json
+              - pattern: $REQ.data
+              - pattern: $REQ.body
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+              - pattern: $REQ.files
+              - pattern: $REQ.query_params
+              - pattern: $REQ.GET
+              - pattern: $REQ.POST
+              - pattern: $REQ.COOKIES
+              - pattern: $REQ.META
+              - pattern: $REQ.get_json(...)
+              - pattern: $REQ.get_data(...)
+          - metavariable-regex: {metavariable: $REQ, regex: '^(flask\.|self\.)?request$'}
+      # Parâmetro de rota do Flask e do FastAPI. Só a declaração: o valor já conferido não volta a ser suspeito.
+      - patterns:
+          - pattern: |
+              @$APP.$M("$ROTA", ...)
+              def $F(..., $P, ...):
+                ...
+          - pattern-not-inside: |
+              def $F(..., $P: $T, ...):
+                ...
+          # Rota só com conversor de número ou UUID não traz texto.
+          - metavariable-regex: {metavariable: $ROTA, regex: '^([^<{]*$|.*(\{|<(?!int:|float:|uuid:)))'}
+          - metavariable-regex: {metavariable: $M, regex: '^(get|post|put|patch|delete|route)$'}
+          - focus-metavariable: $P
+      - patterns:
+          - pattern: |
+              @$APP.$M(...)
+              def $F(..., $P: $T, ...):
+                ...
+          - metavariable-regex: {metavariable: $M, regex: '^(get|post|put|patch|delete|route)$'}
+          - metavariable-regex: {metavariable: $T, regex: '^(?!int\b|float\b|bool\b|UUID\b|uuid\.|date|Decimal\b|Literal|(Non)?(Positive|Negative)(Int|Float)|con(int|float)|\w*(Enum|Status|Tipo)$|.*(Session|Depends|Request|Response|BackgroundTasks))'}
+          - pattern-not: |
+              @$APP.$M(...)
+              def $F(..., $P: $T = Depends(...), ...):
+                ...
+          - pattern-not: |
+              @$APP.$M(...)
+              def $F(..., $P: $T = Security(...), ...):
+                ...
+          - focus-metavariable: $P
+    pattern-sanitizers:
+      - &numero
+        pattern-either:
+          - pattern: int(...)
+          - pattern: float(...)
+          - pattern: bool(...)
+          - pattern: len(...)
+          - pattern: uuid.UUID(...)
+          - pattern: UUID(...)
+          - pattern: Decimal(...)
+          - pattern: $R.get(..., type=int, ...)
+          - pattern: $R.get(..., type=float, ...)
+          # Valor conferido contra uma lista fixa.
+          - pattern: "$V if $V in $L else $D"
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      if <... $V not in $L ...>:
+                        $...S
+                      ...
+                  - pattern-inside: |
+                      if <... urlparse($V).hostname not in $L ...>:
+                        $...S
+                      ...
+                  - pattern-inside: |
+                      $U = urlparse($V)
+                      ...
+                      if <... $U.hostname not in $L ...>:
+                        $...S
+                      ...
+              - metavariable-regex: {metavariable: $...S, regex: '(?s).{0,2000}\b(return|raise|abort|continue|break|exit)\b'}
+              - pattern: $V
+          - patterns:
+              - pattern-inside: |
+                  if $V in $L:
+                    ...
+              - pattern: $V
+          # Só dígitos, ou só letras e números.
+          - pattern: re.sub("\\D", "", ...)
+          - pattern: re.sub("[^0-9]", "", ...)
+          - pattern: "''.join($C for $C in $X if $C.isdigit())"
+          - pattern: "''.join($C for $C in $X if $C.isalnum())"
+          - pattern: "''.join($C for $C in $X if $C.isalnum() or $C in '-_')"
+      # Consulta montada pelo SQLAlchemy e pelo Django já separa valor de comando.
+      - pattern: select(...)
+      - pattern: insert(...)
+      - pattern: update(...)
+      - pattern: delete(...)
+      - pattern: $Q.where(...)
+      - pattern: $Q.filter(...)
+      - pattern: $Q.filter_by(...)
+      - pattern: $Q.values(...)
+      - pattern: $Q.bindparams(...)
+      - pattern: sql.Identifier(...)
+      - pattern: sql.Literal(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $C.execute($Q, ...)
+              - pattern: $C.executemany($Q, ...)
+              - pattern: $C.executescript($Q)
+              - pattern: $C.exec_driver_sql($Q, ...)
+              - pattern: $M.objects.raw($Q, ...)
+              - pattern: $C.read_sql($Q, ...)
+              - pattern: $C.read_sql_query($Q, ...)
+              - pattern: RawSQL($Q, ...)
+          - focus-metavariable: $Q
+
+  # Texto SQL dentro do SQLAlchemy, mesmo no meio de um filtro.
+  - id: securecode-py-sql-texto
+    metadata: {securecode: FLX-001}
+    message: Entrada de fora chega a uma consulta SQL
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - patterns:
+          - pattern: text($Q)
+          - focus-metavariable: $Q
+
+  - id: securecode-py-nosql
+    metadata: {securecode: FLX-008}
+    message: Objeto vindo de fora entra no filtro do banco NoSQL
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources:
+      - pattern: request.json
+      - pattern: request.get_json(...)
+    pattern-sanitizers:
+      - *numero
+      - pattern: str(...)
+      - pattern: ObjectId(...)
+      - patterns:
+          - pattern-inside: |
+              if <... not isinstance($V, str) ...>:
+                $...S
+              ...
+          - metavariable-regex: {metavariable: $...S, regex: '(?s).{0,2000}\b(return|raise|abort|continue|break|exit)\b'}
+          - pattern: $V
+      - patterns:
+          - pattern-inside: |
+              if isinstance($V, str):
+                ...
+          - pattern: $V
+    pattern-sinks:
+      - patterns:
+          - pattern: "$M.$F({...}, ...)"
+          - metavariable-regex: {metavariable: $F, regex: '^(find_one|find|find_one_and_\w+|update_one|update_many|delete_one|delete_many|count_documents)$'}
+
+  - id: securecode-py-comando
+    metadata: {securecode: FLX-002}
+    message: Entrada de fora chega a um comando do sistema
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: shlex.quote(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: os.system($C)
+              - pattern: os.popen($C, ...)
+              - pattern: subprocess.getoutput($C, ...)
+              - pattern: subprocess.getstatusoutput($C, ...)
+              - pattern: asyncio.create_subprocess_shell($C, ...)
+              - pattern: subprocess.$F($C, ..., shell=True, ...)
+              - pattern: subprocess.$F([$C, ...], ...)
+              - patterns:
+                  - pattern: subprocess.$F([$S, "$OP", $C, ...], ...)
+                  - metavariable-regex: {metavariable: $OP, regex: '^(-c|-lc|/c|/C|-Command)$'}
+          - focus-metavariable: $C
+
+  - id: securecode-py-caminho
+    metadata: {securecode: FLX-003}
+    message: Entrada de fora chega a um caminho de arquivo
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: secure_filename(...)
+      - pattern: safe_join(...)
+      - pattern: os.path.basename(...)
+      # O valor conferido contra a pasta permitida fica limpo dali em diante.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $V.is_relative_to(...)
+              - pattern: $V.relative_to(...)
+              - pattern: $V.startswith(...)
+              - pattern: os.path.commonpath([..., $V, ...])
+          - focus-metavariable: $V
+      - &formato-conferido
+        patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if <... $RE.fullmatch($V) ...>:
+                    ...
+                  ...
+              - pattern-inside: |
+                  if <... re.fullmatch($R, $V, ...) ...>:
+                    ...
+                  ...
+              - patterns:
+                  - pattern-inside: |
+                      if <... $RE.match($V) ...>:
+                        ...
+                      ...
+                  - metavariable-regex: {metavariable: $RE, regex: '(?i)^\w*uuid\w*$'}
+          - pattern: $V
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: open($P, ...)
+              - pattern: io.open($P, ...)
+              - pattern: send_file($P, ...)
+              - pattern: FileResponse($P, ...)
+              - pattern: os.remove($P)
+              - pattern: os.unlink($P)
+              - pattern: os.listdir($P)
+              - pattern: shutil.rmtree($P, ...)
+              - pattern: shutil.copy($P, ...)
+              - pattern: shutil.move($P, ...)
+              - pattern: $P.read_text(...)
+              - pattern: $P.read_bytes(...)
+              - pattern: $P.write_text(...)
+              - pattern: $P.write_bytes(...)
+              - pattern: $P.unlink(...)
+              - pattern: $ARQ.save($P)
+          - focus-metavariable: $P
+
+  - id: securecode-py-endereco
+    metadata: {securecode: FLX-004}
+    message: Entrada de fora escolhe o endereço que o servidor chama
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: urllib.parse.quote(...)
+      - pattern: quote(...)
+      - *formato-conferido
+      # Endereço que já começa com o servidor escrito no código.
+      - &servidor-fixo
+        pattern-either:
+          - patterns:
+              - pattern: $A + $B
+              - metavariable-regex: {metavariable: $A, regex: '^["'']https?://[^/"''\s]+/'}
+          - pattern-regex: f"https?://[^/"{\s]+/[^"]*"
+          - pattern-regex: f'https?://[^/'{\s]+/[^']*'
+          # Constante do projeto no começo: URL.format(x) e f"{API}/x".
+          - patterns:
+              - pattern: $K.format(...)
+              - metavariable-regex: {metavariable: $K, regex: '^(\w+\.)?[A-Z][A-Z0-9_]+$'}
+          - pattern-regex: f"\{(\w+\.)?[A-Z][A-Z0-9_]+\}/[^"]*"
+          - pattern-regex: f'\{(\w+\.)?[A-Z][A-Z0-9_]+\}/[^']*'
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$M($U, ...)
+              - pattern: requests.$M(..., url=$U, ...)
+              - pattern: httpx.$M($U, ...)
+              - pattern: urllib.request.urlopen($U, ...)
+              - pattern: urlopen($U, ...)
+              - pattern: urllib.request.Request($U, ...)
+          - pattern-not: requests.request($U, ...)
+          - pattern-not: httpx.request($U, ...)
+          - focus-metavariable: $U
+      - patterns:
+          - pattern-either:
+              - pattern: requests.request($M, $U, ...)
+              - pattern: httpx.request($M, $U, ...)
+              - pattern: $S.get($U, ...)
+              - pattern: $S.post($U, ...)
+              - pattern: requests.Session().get($U, ...)
+              - pattern: requests.Session().post($U, ...)
+          - metavariable-regex: {metavariable: $S, regex: '^(session|sessao|client|cliente|requests|httpx|requests\.Session\(\))$'}
+          - focus-metavariable: $U
+
+  - id: securecode-py-codigo
+    metadata: {securecode: FLX-005}
+    message: Entrada de fora é executada como código ou modelo de página
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers: [*numero]
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: eval($C, ...)
+              - pattern: exec($C, ...)
+              - pattern: compile($C, ...)
+              - pattern: importlib.import_module($C, ...)
+              - pattern: __import__($C, ...)
+              - pattern: render_template_string($C, ...)
+              - pattern: jinja2.Template($C, ...)
+              - pattern: Template($C, ...)
+              - pattern: $ENV.from_string($C, ...)
+          - focus-metavariable: $C
+
+  - id: securecode-py-pagina
+    metadata: {securecode: FLX-006}
+    message: Entrada de fora chega à página sem escape
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options:
+      taint_interfile: true
+      taint_assume_safe_booleans: true
+      taint_assume_safe_numbers: true
+      taint_assume_safe_indexes: true
+      # O que uma função desconhecida devolve não é a própria entrada.
+      taint_assume_safe_functions: true
+    pattern-propagators:
+      - {patterns: [{pattern: $R}, {pattern: '$T.$F(...)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '"$K".format(..., $T, ...)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '$K.format(..., $T, ...)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: 'str($T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '$M.replace($A, $T)'}], from: $T, to: $R}
+      - {patterns: [{pattern: $R}, {pattern: '$M.join($T)'}], from: $T, to: $R}
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - pattern: html.escape(...)
+      - pattern: escape(...)
+      - pattern: markupsafe.escape(...)
+      - pattern: conditional_escape(...)
+      - pattern: bleach.clean(...)
+      - pattern: nh3.clean(...)
+      - pattern: json.dumps(...)
+      - pattern: render_template(...)
+      - pattern: render(...)
+      - pattern: "{...}"
+      # Corpo JSON devolvido inteiro continua JSON.
+      - patterns:
+          - pattern-inside: |
+              $D = request.get_json(...)
+              ...
+          - pattern-either:
+              - pattern-inside: return $D
+              - pattern-inside: return $D, $COD
+          - pattern: $D
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: HttpResponse($H, ...)
+              - pattern: HTMLResponse($H, ...)
+              - pattern: mark_safe($H)
+              - pattern: Markup($H)
+              - pattern: make_response($H)
+              - pattern: markupsafe.Markup($H)
+          # Texto puro e JSON não viram página.
+          - pattern-not-regex: content_type\s*=\s*["'](text/plain|text/csv|application/)
+          - focus-metavariable: $H
+      # No Flask, a cadeia de texto devolvida pela rota é HTML.
+      - patterns:
+          - pattern-inside: |
+              @$APP.route(...)
+              def $F(...):
+                ...
+          - pattern-either:
+              - pattern: return f"...{$H}..."
+              - pattern: return "$TXT" + $H
+              - pattern: return "$TXT" % $H
+              - pattern: return "$TXT" + $H + "$FIM"
+              - pattern: return $H
+          - focus-metavariable: $H
+
+  - id: securecode-py-redirecionamento
+    metadata: {securecode: FLX-007}
+    message: Entrada de fora escolhe o destino do redirecionamento
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sanitizers:
+      - *numero
+      - *servidor-fixo
+      - pattern: url_for(...)
+      - pattern: reverse(...)
+      - by-side-effect: true
+        patterns:
+          - pattern: url_has_allowed_host_and_scheme($V, ...)
+          - focus-metavariable: $V
+      # startswith('/') não serve: "//outro.com" passa. Vale quem também recusa a barra invertida, ou exige /pasta.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern: $V.startswith($P)
+                  - metavariable-regex: {metavariable: $P, regex: '^\(?["'']/[A-Za-z0-9_-]'}
+          - focus-metavariable: $V
+      - patterns:
+          - pattern-inside: |
+              if <... '\\' in $V ...>:
+                ...
+              ...
+          - pattern: $V
+      - patterns:
+          - pattern: "$V if $V.startswith($P) else $O"
+          - metavariable-regex: {metavariable: $P, regex: '^\(?["'']/[A-Za-z0-9_-]'}
+      - pattern-regex: f"/[A-Za-z0-9_-][^"]*"
+      - pattern-regex: f'/[A-Za-z0-9_-][^']*'
+      - patterns:
+          - pattern: $A + $B
+          - metavariable-regex: {metavariable: $A, regex: '^["'']/[A-Za-z0-9_-]'}
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: redirect($U, ...)
+              - pattern: HttpResponseRedirect($U, ...)
+              - pattern: RedirectResponse($U, ...)
+              - pattern: RedirectResponse(..., url=$U, ...)
+          - focus-metavariable: $U
+
+  - id: securecode-py-objeto
+    metadata: {securecode: FLX-009}
+    message: Entrada de fora é desserializada em objeto
+    languages: [python]
+    severity: ERROR
+    mode: taint
+    options: *opcoes
+    pattern-sources: *entrada
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: pickle.loads($D, ...)
+              - pattern: pickle.load($D, ...)
+              - pattern: dill.loads($D, ...)
+              - pattern: marshal.loads($D)
+              - pattern: jsonpickle.decode($D, ...)
+              - pattern: yaml.unsafe_load($D)
+              - pattern: yaml.load($D)
+              - pattern: yaml.load($D, Loader=yaml.Loader)
+              - pattern: yaml.load($D, Loader=yaml.UnsafeLoader)
+          - focus-metavariable: $D
+
+  - id: securecode-py-dono
+    metadata: {securecode: AUZ-001}
+    message: Registro buscado pelo identificador da requisição, sem sinal de conferência do dono
+    languages: [python]
+    severity: WARNING
+    patterns:
+      - pattern-either:
+          - pattern: get_object_or_404($M, pk=$ID)
+          - pattern: get_object_or_404($M, id=$ID)
+          - pattern: $M.objects.get(pk=$ID)
+          - pattern: $M.objects.get(id=$ID)
+          - pattern: $M.query.get($ID)
+          - pattern: $M.query.get_or_404($ID)
+      - pattern-inside: |
+          def $F(..., $ID, ...):
+            $...CORPO
+      - metavariable-regex: {metavariable: $...CORPO, regex: '(?is)^(?!.{0,20000}(\buser|session|sessao|\bauth|usuario|dono|owner|tenant|empresa))'}

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"try{const r=require('child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();import(require('url').pathToFileURL(r+'/.securecode/guard/hook.mjs').href).catch(e=>{console.error('SecureCode: '+e.message);process.exit(2)})}catch(e){console.error('SecureCode: '+e.message);process.exit(2)}\" codex",
+            "command": "node -e \"try{process.env.NoDefaultCurrentDirectoryInExePath='1';const r=require('child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();import(require('url').pathToFileURL(r+'/.securecode/guard/hook.mjs').href).catch(e=>{console.error('SecureCode: '+e.message);process.exit(2)})}catch(e){console.error('SecureCode: '+e.message);process.exit(2)}\" codex",
             "timeout": 30,
             "statusMessage": "SecureCode: conferindo"
           }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"try{const r=require('child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();import(require('url').pathToFileURL(r+'/.securecode/guard/hook.mjs').href).catch(e=>{console.error('SecureCode: '+e.message);process.exit(2)})}catch(e){console.error('SecureCode: '+e.message);process.exit(2)}\" codex",
+            "command": "node -e \"try{process.env.NoDefaultCurrentDirectoryInExePath='1';const r=require('child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim();import(require('url').pathToFileURL(r+'/.securecode/guard/hook.mjs').href).catch(e=>{console.error('SecureCode: '+e.message);process.exit(2)})}catch(e){console.error('SecureCode: '+e.message);process.exit(2)}\" codex",
             "timeout": 120,
             "statusMessage": "SecureCode: conferindo"
           }

@@ -6,7 +6,7 @@ Todo código deste projeto nasce seguro. Vale para web, API, mobile, script e in
 
 Diga, em poucas linhas, proporcionais ao tamanho da mudança:
 
-1. **Requisitos:** o que muda, que dado toca (pessoal, financeiro, segredo ou nenhum), quem pode usar e o que não pode acontecer.
+1. **Requisitos:** o que muda, que dado toca (pessoal, financeiro, segredo ou nenhum), quem pode usar e o que não pode acontecer. Consulte os requisitos do OWASP ASVS da área: `node .securecode/guard/asvs.mjs --nivel 2 --capitulo V8`.
 2. **Ameaças:** como alguém abusaria disso (STRIDE) e qual defesa entra para cada caso.
 3. **Design:** onde o servidor valida, onde confere a permissão e o que acontece quando algo falha.
 
@@ -40,7 +40,7 @@ Leia a regra da área antes de mexer nela:
 
 1. Escreva teste do caso que passa **e** do caso de abuso que deve ser recusado (sem login, dono errado, entrada maliciosa, limite estourado).
 2. Rode os testes e `node .securecode/guard/varrer.mjs --alterados` (se já houve commit, também `--base <branch de destino>`). Informe o resultado real.
-3. Em mudança que toque login, permissão, dinheiro, dado pessoal, upload ou infraestrutura, faça a revisão com a skill `revisar-seguranca`.
+3. Em mudança que toque login, permissão, dinheiro, dado pessoal, upload ou infraestrutura, faça a revisão com a skill `revisar-seguranca`. Se o Opengrep estiver instalado, rode também `node .securecode/guard/fluxo.mjs`.
 4. Feche com o quadro da skill `desenvolvimento-seguro`, dizendo o que ficou pendente. Nunca diga que o código está "sem vulnerabilidades". Diga o que foi verificado e o que não foi.
 
 ## Travas

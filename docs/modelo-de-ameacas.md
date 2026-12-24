@@ -15,6 +15,12 @@
 | Falso "limpo" | Marca de UTF-16 falsa, submódulo ou `assume-unchanged` esconde o conteúdo | As duas leituras são conferidas, e o que não foi lido aparece na saída |
 | Adulteração | O PR muda o varredor ou a lista `ignorar` para passar | No PR vale o kit da branch de destino, e a saída mostra o que foi ignorado |
 | Adulteração | O agente grava por terminal, de dentro da pasta das travas ou por ferramenta MCP | A pasta do comando é considerada, comando que cita trava pede confirmação salvo leitura conhecida, e a ferramenta MCP passa pelo hook |
+| Falso "limpo" | `nosemgrep`, `.semgrepignore` ou variável de ambiente esconde o achado do Opengrep | Os três são desligados. Só vale a dispensa do kit, com motivo, e o arquivo não lido aparece na saída |
+| Falso "limpo" | Opengrep ausente, regra quebrada ou resultado ilegível parece aprovação | Sai com código 2, que reprova |
+| Falso "limpo" | Ficha do ASVS diz "Atende" sem base, ou some com um requisito | Prova em arquivo e linha que existem, lista completa conferida, revisão por outra pessoa ou agente |
+| Elevação de privilégio | No Windows, um `git.exe` dentro do projeto é executado no lugar do verdadeiro | A pasta atual sai da busca de programas no kit, no instalador e no hook do Codex |
+| Falso "limpo" | Regra de fluxo a mais, repetida ou apagada desliga a análise | Lista fixa de arquivos e identificador único, senão sai com 2 |
+| Elevação de privilégio | Um `opengrep.exe` dentro do projeto é executado no lugar do verdadeiro | Só vale o do PATH, em caminho absoluto e fora do projeto |
 | Repúdio | Regra dispensada sem explicação, ou dispensada pelo terminal | Motivo obrigatório na linha, confirmação também no terminal, aviso no fim do turno e na varredura |
 | Vazamento | O achado ou o erro mostra o segredo no log | O valor nunca entra na mensagem, nem a entrada quebrada. gitleaks com `--redact` |
 | Negação de serviço | Arquivo feito para travar a análise | Repetição com limite, leitura única por linha, teste com texto hostil, limite de 5 MB por arquivo e de 100 mil caracteres por comando |
@@ -26,6 +32,8 @@
 
 | Risco | Tratamento |
 |---|---|
+| No Windows, um `node.exe` dentro do projeto pode ser chamado pelo agente ao iniciar o hook | O kit não controla essa busca. Abra só projeto em que confia |
+| A regra de fluxo aceita uma conferência fraca como boa | Revisão. Exemplos falhos e seguros em `testes/fluxo/` |
 | Hook do Codex não roda sem aprovação da pessoa, e falha dele não bloqueia | README avisa, commit e CI cobrem |
 | Detecção por texto pode ser contornada | Semgrep no CI e revisão |
 | Versão antiga do Claude Code ignora `onFailure` | README pede a versão mínima |
