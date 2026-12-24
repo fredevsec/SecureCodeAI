@@ -1,0 +1,54 @@
+# Confirmações do SecureCode para o Codex. O hook em .codex/hooks.json faz a análise de conteúdo.
+
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "prompt",
+    justification = "Publicar no repositório remoto precisa de pedido da pessoa",
+    match = ["git push origin main"],
+)
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f"]],
+    decision = "forbidden",
+    justification = "Não sobrescreva o histórico remoto",
+    match = ["git push --force origin main"],
+)
+prefix_rule(
+    pattern = ["gh", "pr", ["merge", "create"]],
+    decision = "prompt",
+    justification = "PR e merge precisam de pedido da pessoa",
+)
+prefix_rule(
+    pattern = [["npm", "pnpm", "yarn", "bun", "cargo"], "publish"],
+    decision = "prompt",
+    justification = "Publicar pacote precisa de pedido da pessoa",
+)
+prefix_rule(
+    pattern = [["npm", "pnpm", "bun"], ["install", "i", "add"]],
+    decision = "prompt",
+    justification = "Confira nome, origem e versão da dependência",
+)
+prefix_rule(
+    pattern = [["pip", "pip3", "gem"], "install"],
+    decision = "prompt",
+    justification = "Confira nome, origem e versão da dependência",
+)
+prefix_rule(
+    pattern = [["yarn", "poetry", "uv", "cargo"], "add"],
+    decision = "prompt",
+    justification = "Confira nome, origem e versão da dependência",
+)
+prefix_rule(
+    pattern = [["terraform", "tofu"], ["apply", "destroy"]],
+    decision = "prompt",
+    justification = "Mudança em ambiente publicado precisa de pedido da pessoa",
+)
+prefix_rule(
+    pattern = ["kubectl", ["apply", "delete", "exec", "edit"]],
+    decision = "prompt",
+    justification = "Mudança em ambiente publicado precisa de pedido da pessoa",
+)
+prefix_rule(
+    pattern = ["git", "clean"],
+    decision = "prompt",
+    justification = "Apaga arquivos que não estão no git, inclusive as travas",
+)

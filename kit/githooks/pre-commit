@@ -1,0 +1,3 @@
+#!/bin/sh
+# SecureCode: confere as linhas preparadas para o commit. Falha fechada.
+exec node "$(git rev-parse --show-toplevel)/.securecode/guard/varrer.mjs" --preparados
