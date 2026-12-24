@@ -34,7 +34,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Read|Bash|PowerShell|Monitor|Write|Edit|MultiEdit|NotebookEdit",
+        "matcher": "^(?:Read|Grep|Bash|PowerShell|Monitor|Write|Edit|MultiEdit|NotebookEdit|mcp__.*)$",
         "hooks": [
           {
             "type": "command",

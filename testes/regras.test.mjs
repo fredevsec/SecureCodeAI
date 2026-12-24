@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { analisar, ehArquivoSecreto } from '../kit/securecode/guard/motor.mjs';
+import { analisar, ehArquivoSecreto, formatar } from '../kit/securecode/guard/motor.mjs';
 import { REGRAS } from '../kit/securecode/guard/regras.mjs';
 import { FALSO } from './apoio.mjs';
 
@@ -130,6 +130,10 @@ for (const [id, arquivo, inseguro, seguro] of CASOS) {
 
 // Casos trazidos pela revisão independente.
 const SEGUROS = [
+  ['a.yml', '# DATABASE_URL=postgres://user:password@host:5432/db'], ['a.py', '# x = "postgres://user:password@host:5432/db"'], ['a.ipynb', '{"cells":[\n    "# eval(x)\\n",\n    "ok()"\n]}'], ['a.rb', 'x = `ls`; puts "#{a}"'], ['a.js', 'foo() /*\n * eval(x)\n */'], ['a.js', '/*\n texto\n * eval(x)\n */'], ['a.js', 'q(`SELECT * FROM t LIMIT ${LIMITE}`)'],
+  ['a.js', "const c = { token: 'color-blue-500' }"], ['a.js', "const c = { token: 'cache:v2:user' }"], ['a.js', 'const TOKEN = "auth/v1/token"'], ['a.js', 'const c = { apiKey: "OPENAI_API_KEY_2" }'], ['package.json', '"csrf-token": "^1.2.3-beta"'],
+  ['a.js', 'el.innerHTML = `<b>fixo</b>`;'], ['a.js', '$("#a").html("<b>fixo</b>")'], ['a.js', 'q(`SELECT * FROM ${TABELA} WHERE id = $1`, [id])'], ['a.js', 'class A { eval(x) { return 1 } }'], ['a.js', "delete localStorage['token']"], ['a.js', "const t = localStorage['token']"],
+  ['a.md', `chave ${['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('')}`], ['a.js', '/**\n * nunca use eval(x)\n */'], ['a.js', "spawn('sh', ['-c', 'ls -la'])"], ['a.rb', 'system("ls", dir)'], ['a.java', 'String.format("Pedido %s de %s", a, b)'],
   ['a.js', "localStorage.setItem('shopping-cart', c)"], ['a.js', "localStorage.setItem('sidebar-pinned', c)"], ['a.kt', 'putString("shipping_address", a)'],
   ['a.swift', 'UserDefaults.standard.set(d, forKey: "lastRefreshDate")'], ['a.dart', "p.setString('last_refresh', d)"],
   ['a.php', '$db->select("SELECT * FROM users WHERE id = ?", [$id]);'], ['a.php', "$s = $pdo->prepare('SELECT * FROM u WHERE id = ?'); $s->execute([$id]);"], ['a.php', '$pdo->exec($sql);'],
@@ -143,7 +147,19 @@ const SEGUROS = [
 for (const [arquivo, codigo] of SEGUROS) {
   test(`seguro ${arquivo}: ${codigo.slice(0, 50).replace(/\s+/g, ' ')}`, () => assert.deepEqual(analisar(arquivo, codigo).filter((a) => a.nivel === 'bloqueia').map((a) => a.id), []));
 }
+const LONGA = 'coluna_qualquer, '.repeat(40);
+const SENHA = ['Pr0duct10n', 'Pwd99'].join('');
 const INSEGUROS = [
+  ['WEB-001', 'a.js', 'a.innerHTML = b /** DOMPurify.sanitize( */'], ['INJ-003', 'a.ipynb', '[\n  "# nota\\neval(x)\\n"\n]'],
+  ['INJ-003', 'a.ipynb', '{"cells":[\n    "x = 1\\n",\n    "eval(x)"\n]}'], ['INJ-002', 'a.rb', 'x = `ls #{d}`'], ['INJ-001', 'a.js', 'q(`SELECT * FROM t WHERE id = ${ID}`)'], ['INJ-004', 'a.php', 'unserialize($x); // allowed_classes => false'], ['WEB-001', 'a.js', 'a.innerHTML = b // DOMPurify.sanitize(\u2028'],
+  ['INJ-003', 'a.js', "const g = 'src/**/*.js'\n* eval(x)"], ['INJ-003', 'a.js', '/*\n * a\n */\neval(x)'], ['INJ-003', 'a.js', '/*\n * a */ eval(x)'], ['SEG-003', 'a.js', 'auth.token = "loja-prod-42"'],
+  ['INJ-001', 'a.js', `q(\`SELECT ${LONGA} id FROM u JOIN p ON 1=1 ${'AND a = 1 '.repeat(60)} WHERE id = \${id}\`)`], ['INJ-001', 'a.js', 'q(`WITH t AS (SELECT * FROM u WHERE id = ${id}) SELECT 1`)'], ['INJ-001', 'a.js', 'q(`-- lista\nSELECT * FROM u WHERE id = ${id}`)'],
+  ['INJ-001', 'a.java', 'String.format("SELECT * FROM u WHERE id = %s", id)'], ['INJ-001', 'a.cs', 'string.Format("SELECT * FROM u WHERE id = {0}", id)'], ['INJ-001', 'a.php', 'sprintf("SELECT * FROM u WHERE id = %s", $id)'], ['INJ-001', 'a.js', 'q(`SELECT * FROM ${TABELA} WHERE id = ${id}`)'],
+  ['INJ-003', 'a.js', 'window.eval(x)'], ['INJ-003', 'a.js', 'eval (x)'], ['INJ-003', 'a.py', 'eval (x)'], ['INJ-003', 'a.js', 'const y = 2\n  * eval(x)'], ['INJ-003', 'a.js', '// x\u2028eval(x)'], ['INJ-003', 'a.js', '/* a */\n* eval(x)'], ['INJ-003', 'a.htm', '<script>\neval(x)'], ['INJ-003', 'a.js', 'if (eval(x)) { y() }'],
+  ['INJ-002', 'a.js', "spawn('sh', ['-c', x])"], ['INJ-002', 'a.js', 'await execAsync(`ls ${x}`)'], ['INJ-002', 'a.js', 'childProcess.exec(`ls ${x}`)'], ['INJ-002', 'a.rb', 'system("ls #{x}")'], ['INJ-002', 'a.java', 'new ProcessBuilder("sh", "-c", x)'],
+  ['SEG-003', 'a.py', `PASSWORD: str = "${SENHA}"`], ['SEG-003', 'Dockerfile', `ENV DB_PASSWORD ${SENHA}`], ['SEG-003', 'Dockerfile.dev', `ENV DB_PASSWORD=${SENHA}`], ['SEG-003', 'a.js', `const password = "${SENHA}"; // exemplo`], ['SEG-003', 'a.js', `const password = "${SENHA}"; console.log(process.env.A)`], ['SEG-003', 'a.js', 'const senha = "color-blue-500"'], ['SEG-003', 'a.js', 'const userToken = "color-blue-500"'], ['SEG-003', 'a.js', 'const token = "super-secret-1"'],
+  ['WEB-001', 'a.js', '$("#a").html(x)'], ['WEB-001', 'a.js', "el['innerHTML'] = x"], ['WEB-001', 'a.js', 'el.innerHTML = x; // DOMPurify.sanitize('], ['WEB-007', 'a.js', 'localStorage.token = t'], ['WEB-007', 'a.js', "localStorage['token'] = t"], ['INJ-004', 'a.py', 'yaml.load(x) # SafeLoader'], ['INJ-004', 'a.ipynb', '"source": ["pickle.loads(x)"]'],
+  ['SEG-002', 'a.md', ['GOCSPX', 'a1B2c3D4e5'.repeat(3)].join('-')], ['SEG-002', 'a.md', ['hf', 'a1B2c3D4e5'.repeat(4)].join('_')], ['SEG-002', 'a.md', ['sk', 'svcacct', 'a1B2c3D4e5'.repeat(3)].join('-')],
   ['SEG-003', 'settings.py', "SECRET_KEY = 'django-insecure-k3j4$(h5'"], ['SEG-003', 'a.py', "app.secret_key = 'a1b2c3d4e5'"], ['SEG-003', 'a.js', "const s = process.env.JWT_SECRET || 'supersecret'"],
   ['SEG-003', 'a.py', 's = os.environ.get("SECRET_KEY", "supersecret")'], ['SEG-003', 'a.js', "jwt.sign({ id }, 'minhachave123')"], ['SEG-003', 'a.yml', 'db:\n  password: Pr0duct10nPwd99'],
   ['SEG-003', 'a.properties', 'spring.datasource.password=Pr0duct10nPwd99'], ['SEG-003', 'Dockerfile', 'ENV DB_PASSWORD=Pr0duct10nPwd99'],
@@ -191,6 +207,18 @@ test('filtro de linhas novas e CRLF', () => {
   assert.deepEqual(analisar('a.js', t, new Set([3])).map((a) => a.linha), [3]);
 });
 
+test('dispensa pode ser desligada e fica registrada', () => {
+  const texto = '// securecode-ignorar INJ-003: expressão fixa do próprio sistema\neval(x)';
+  assert.equal(analisar('a.js', texto, null, false).length, 1);
+  const usadas = [];
+  assert.equal(analisar('a.js', texto, null, usadas).length, 0);
+  assert.deepEqual(usadas, [{ id: 'INJ-003', arquivo: 'a.js', linha: 2 }]);
+});
+
+test('nome de arquivo não cria linha falsa no log', () => {
+  assert.equal(formatar(analisar('a\n::warning::x.js', 'eval(x)')).split('\n').some((l) => l.startsWith('::')), false);
+});
+
 test('arquivos de segredo', () => {
   for (const a of ['.env', 'x/.env.local', 'c.pem', 'a\\b.jks', 'id_rsa', '.ENV']) assert.ok(ehArquivoSecreto(a), a);
   for (const a of ['.env.example', '.env.exemplo', 'env.js', 'a.md', '.npmrc']) assert.ok(!ehArquivoSecreto(a), a);
@@ -198,8 +226,9 @@ test('arquivos de segredo', () => {
 
 test('texto hostil não trava a análise', () => {
   const n = 200000;
-  const pesados = ['`SELECT '.repeat(n / 8), '"SELECT FROM '.repeat(n / 13), 'token'.repeat(n / 5), 'a://'.repeat(n / 4), ' '.repeat(n), '('.repeat(n), 'cookie '.repeat(n / 7), 'log.x('.repeat(n / 6), 'origin: true '.repeat(n / 13), 'postMessage('.repeat(n / 12), '{{'.repeat(n / 2), 'onReceivedSslError '.repeat(n / 19), `token:${' '.repeat(n)}`, '\n'.repeat(n), '"SELECT x FROM '.repeat(n / 15), 'password: a1'.repeat(n / 12), '// cookie\n'.repeat(n / 10), '// `SELECT x FROM\n'.repeat(n / 17), '`SELECT x FROM ${a.map('.repeat(n / 23), `\`SELECT ${'${a} '.repeat(n / 5)}`, '`SELECT ${a} '.repeat(n / 13)];
-  for (const ext of ['js', 'py', 'php', 'kt', 'dart', 'yml']) {
+  const pesados = ['`SELECT '.repeat(n / 8), '"SELECT FROM '.repeat(n / 13), 'token'.repeat(n / 5), 'a://'.repeat(n / 4), ' '.repeat(n), '('.repeat(n), 'cookie '.repeat(n / 7), 'log.x('.repeat(n / 6), 'origin: true '.repeat(n / 13), 'postMessage('.repeat(n / 12), '{{'.repeat(n / 2), 'onReceivedSslError '.repeat(n / 19), `token:${' '.repeat(n)}`, '\n'.repeat(n), '"SELECT x FROM '.repeat(n / 15), 'password: a1'.repeat(n / 12), '// cookie\n'.repeat(n / 10), '// `SELECT x FROM\n'.repeat(n / 17), '`SELECT x FROM ${a.map('.repeat(n / 23), `\`SELECT ${'${a} '.repeat(n / 5)}`, '`SELECT ${a} '.repeat(n / 13),
+    `${'password="a1bcdefgh";'.repeat(n / 21)}//exemplo`, `${'el.innerHTML=x;'.repeat(n / 15)}DOMPurify.sanitize(`, '* eval(x)\n'.repeat(n / 10), `// ${'eval(x) '.repeat(n / 8)}`, `eval(x);${'// securecode-ignorar INJ-003: motivo longo aqui eval(x)'.repeat(n / 56)}`, `\`${'SELECT FROM '.repeat(n / 12)}`, `\`${'WITH a AS ('.repeat(n / 11)}`, 'token="a-b'.repeat(n / 10), '$(a).html('.repeat(n / 10), 'el.innerHTML=`a'.repeat(n / 15), '/* '.repeat(n / 3), `a.innerHTML = b${'/**'.repeat(n / 3)}`, `yaml.load(f)${' #'.repeat(n / 2)}\u2028`, `a.innerHTML = b${' //'.repeat(n / 3)}\u2028`, `a.innerHTML = b${'/*'.repeat(n / 2)}`];
+  for (const ext of ['js', 'py', 'php', 'kt', 'dart', 'yml', 'rb']) {
     for (const t of pesados) {
       const ini = performance.now();
       analisar(`a.${ext}`, t);

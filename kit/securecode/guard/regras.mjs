@@ -20,8 +20,8 @@ const CONFIG = [...YML, 'json', 'toml', 'ini', 'cfg', 'conf', 'properties', 'env
 // Maiúsculas ou minúsculas, nunca misturado: "Select a plan from" é texto de tela, não SQL.
 // n é a classe de caracteres que não sai do texto, para a busca parar na aspa que o abriu.
 const sql = (n) => {
-  const forma = (s, f, i, u, t, d) => `${s}\\b${n}{0,300}?\\b${f}|${i}\\s{1,9}${i === 'INSERT' ? 'INTO' : 'into'}|${u}\\b${n}{0,200}?\\b${t}|${d}\\s{1,9}${f}`;
-  return `(?:${forma('SELECT', 'FROM', 'INSERT', 'UPDATE', 'SET', 'DELETE')}|${forma('select', 'from', 'insert', 'update', 'set', 'delete')})\\b${n}{0,300}?`;
+  const forma = (s, f, i, u, t, d) => `${s}\\b${n}{0,1500}?\\b${f}|${i === 'INSERT' ? 'WITH' : 'with'}\\s{1,9}\\w{1,60}\\s{1,9}${i === 'INSERT' ? 'AS' : 'as'}\\s{0,9}\\(|${i}\\s{1,9}${i === 'INSERT' ? 'INTO' : 'into'}|${u}\\b${n}{0,200}?\\b${t}|${d}\\s{1,9}${f}`;
+  return `(?:${forma('SELECT', 'FROM', 'INSERT', 'UPDATE', 'SET', 'DELETE')}|${forma('select', 'from', 'insert', 'update', 'set', 'delete')})(?:\\b|(?<=\\())${n}{0,1500}?`;
 };
 const D = '[^"\\n]';
 const S = "[^'\\n]";
@@ -35,6 +35,18 @@ const nasAspas = (ext, fim, antes = '') => [
   { ext, re: re(`${antes}'\\s{0,20}${sql(S)}${fim.replaceAll('ASPA', "'")}`) },
 ];
 const ENTRADA = String.raw`(?:req|request|ctx\.request|ctx\.req)\.(?:query|body|params|args|form|GET|POST|values|nextUrl\.searchParams)`;
+const CONSTANTE = '[A-Z][A-Z0-9_.]{0,60}\\}'; // em maiúsculas é lista fixa
+const COMENTARIO_SQL = '(?:--[^\\n`]{0,200}\\n\\s{0,200}){0,3}';
+// O texto fictício vale só no próprio valor, não num comentário ao lado.
+const valorDe = (t) => /(["'`])([^"'`]*)\1$/.exec(t)?.[2] ?? /(?:[:=]|\s)[ \t]*([^\s:=]\S*)\s*$/.exec(t)?.[1] ?? '';
+function valorComum(m, anterior) {
+  const valor = valorDe(m[0]);
+  if (FICTICIO.test(valor)) return true;
+  if (/^[\^~]?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(valor)) return true; // versão de pacote
+  if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:KEY|TOKEN|SECRET|PASSWORD)(?:_\d{1,2})?$/.test(valor)) return true; // nome de variável
+  // "token" sozinho também é cor, chave de cache e rota: color-blue-500, cache:v2:user, auth/v1/token.
+  return /^token\b/i.test(m[0]) && !/[\w.-]/.test(anterior) && /^[a-z]{2,20}(?:[-:/.](?:[a-z]{2,20}|v?\d{1,3})){1,6}$/.test(valor) && !/secret|segredo|chave|key|senha|pass/.test(valor);
+}
 const FICTICIO = /exemplo|example|placeholder|changeme|change_me|your[_-]|seu[_-]|sua[_-]|xxxx|process\.env|os\.environ|getenv/i;
 const SENSIVEL = String.raw`(?:token|jwt|senha|password|passwd|secret|segredo|credential|credencial|cpf|(?<![a-z])pin(?![a-z]))`;
 
@@ -50,7 +62,7 @@ export const REGRAS = [
     id: 'SEG-002', nivel: 'bloqueia', ref: 'CWE-798, ASVS V13, M1',
     titulo: 'Credencial de serviço conhecida no arquivo',
     correcao: 'Revogue a credencial no provedor, gere outra e leia de variável de ambiente ou cofre.',
-    padroes: [{ ext: null, re: /\b(?:(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,})/ }],
+    padroes: [{ ext: null, re: /\b(?:(?:AKIA|ASIA)(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{20,}|[sr]k_live_[A-Za-z0-9]{16,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-(?:proj|svcacct)-[A-Za-z0-9_-]{20,}|GOCSPX-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|whsec_[A-Za-z0-9+/=]{24,}|npm_[A-Za-z0-9]{36}|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,})/ }],
   },
   {
     id: 'SEG-003', nivel: 'bloqueia', ref: 'CWE-798, ASVS V13, M1',
@@ -60,8 +72,8 @@ export const REGRAS = [
     padroes: [
       {
         ext: [...TODOS, ...CONFIG],
-        re: /(?:password|passwd|senha|segredo|secret(?:[_-]?key)?|api[_-]?key|access[_-]?key|auth[_-]?token|access[_-]?token|private[_-]?key|token)["']?\]?\s{0,20}(?::\s{0,20}(?:String\s{0,20})?=?|=>?|:=)\s{0,20}(["'`])(?!\$[A-Za-z_{])(?=[^"'`\s]{0,200}\d)(?=[^"'`\s]{0,200}[A-Za-z])(?:(?!\$\{|\{\{)[^"'`\s<|]){8,200}\1/i,
-        exceto: FICTICIO,
+        re: /(?:password|passwd|senha|segredo|secret(?:[_-]?key)?|api[_-]?key|access[_-]?key|auth[_-]?token|access[_-]?token|private[_-]?key|token)["']?\]?\s{0,20}(?::\s{0,20}(?:(?:String|str|string|Final|Optional\[str\]|Final\[str\]|str\s?\|\s?None)\??\s{0,20})?=?|=>?|:=)\s{0,20}(["'`])(?!\$[A-Za-z_{])(?=[^"'`\s]{0,200}\d)(?=[^"'`\s]{0,200}[A-Za-z])(?:(?!\$\{|\{\{)[^"'`\s<|]){8,200}\1/i,
+        isento: valorComum,
       },
       // Valor de reserva: o programa sobe com um segredo que todos conhecem.
       { ext: JS, re: /\bprocess\.env\.\w{0,40}(?:SECRET|PASSWORD|TOKEN|API_?KEY|SENHA)\w{0,40}\s{0,9}(?:\|\||\?\?)\s{0,9}(["'`])[^"'`\s]{4,200}\1/i },
@@ -71,12 +83,13 @@ export const REGRAS = [
       {
         ext: CONFIG.filter((e) => e !== 'tf'),
         re: /^[ \t]{0,40}(?:(?:ENV|ARG|export|-)[ \t]{1,9})?[\w.-]{0,80}(?:password|passwd|senha|secret|api[_-]?key|token)[ \t]{0,9}[:=][ \t]{0,9}(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])[^\s"'$<{%!|>[(#][^\s"'<{|]{7,200}[ \t]{0,40}$/im,
-        exceto: FICTICIO,
+        isento: valorComum,
       },
+      { ext: [''], re: /^[ \t]{0,40}ENV[ \t]{1,9}\w{0,80}(?:PASSWORD|PASSWD|SENHA|SECRET|API_?KEY|TOKEN)\w{0,40}[ \t]{1,9}(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])[^\s"'$<{=][^\s"'<{]{7,200}[ \t]{0,40}$/im, isento: valorComum },
       {
         ext: ['tf'], // referência (recurso.nome) não é valor
         re: /^[ \t]{0,40}(?:(?:ENV|ARG|export|-)[ \t]{1,9})?[\w.-]{0,80}(?:password|passwd|senha|secret|api[_-]?key|token)[ \t]{0,9}[:=][ \t]{0,9}(?![a-z_]\w{0,80}[.[(])(?=\S{0,200}\d)(?=\S{0,200}[A-Za-z])[^\s"'$<{%!|>[(#][^\s"'<{|]{7,200}[ \t]{0,40}$/im,
-        exceto: FICTICIO,
+        isento: valorComum,
       },
     ],
   },
@@ -87,7 +100,7 @@ export const REGRAS = [
     padroes: [{
       ext: [...TODOS, ...CONFIG],
       re: /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:/@"'`$<{]{1,64}:[^\s/@"'`$<{]{3,128}@(?!localhost|127\.0\.0\.1)[\w.-]+/i,
-      exceto: /exemplo|example|:\/\/(\w+):\1@|:\/\/(?:user(?:name)?|usuario):(?:password|pass|senha)@(?:host(?:name)?|server|servidor|db)\b/i, // usuário igual à senha: banco local de desenvolvimento
+      isento: (m) => /exemplo|example|:\/\/(\w+):\1@|:\/\/(?:user(?:name)?|usuario):(?:password|pass|senha)@(?:host(?:name)?|server|servidor|db)\b/i.test(m[0]), // usuário igual à senha: banco local de desenvolvimento
     }],
   },
   {
@@ -103,9 +116,12 @@ export const REGRAS = [
     titulo: 'SQL montado com texto variável',
     correcao: 'Use parâmetro da biblioteca (?, $1, :nome). Nome de tabela ou coluna só de lista fixa.',
     padroes: [
-      { ext: JS, re: re('(?<![\\w)>\\]])`\\s{0,200}' + sql('[^`]') + `\\$\\{(?!${SO_INTERROGACAO})`) },
+      { ext: JS, re: re('(?<![\\w)>\\]])`\\s{0,200}' + COMENTARIO_SQL + sql('[^`]') + `\\$\\{(?!${SO_INTERROGACAO}|(?<!(?:[=<>(]|LIKE|like)\\s{0,3}["'%]{0,2}\\$\\{)${CONSTANTE})`) },
       // Coluna variável antes do FROM. Constante em maiúsculas é lista fixa.
       { ext: JS, re: /(?<![\w)>\]])`\s{0,200}SELECT\b[^`]{0,200}?\$\{(?![A-Z][A-Z0-9_.]{0,60}\})[^`]{0,200}?\bFROM\b/ },
+      { ext: JVM, re: re(`\\bformat\\(\\s{0,20}"\\s{0,20}${sql(D)}%(?:\\d\\$)?[sd]|"\\s{0,20}${sql(D)}%(?:\\d\\$)?[sd]${D}{0,300}"\\s{0,9}\\.formatted\\(`) },
+      { ext: CS, re: re(`\\bFormat\\(\\s{0,20}@?"\\s{0,20}${sql(D)}\\{\\d`) },
+      { ext: PHP, re: re(`\\bsprintf\\(\\s{0,20}(?:"\\s{0,20}${sql(D)}|'\\s{0,20}${sql(S)})%(?:\\d\\$)?[sd]`) },
       ...nasAspas(TODOS, 'ASPA\\s{0,20}(?:\\+|%|\\|\\|)\\s{0,20}[\\w$(]'),
       { ext: TODOS, re: /(["'])\s{0,20}(?:WHERE|VALUES|HAVING|ORDER BY|AND\s+[\w.]{1,60}\s*(?:=|LIKE|IN))[^"\n]{0,200}\1\s{0,20}\+\s{0,20}[\w$(]/ },
       ...nasAspas(PHP, 'ASPA\\s{0,20}\\.\\s{0,20}\\$'),
@@ -126,8 +142,11 @@ export const REGRAS = [
     titulo: 'Comando do sistema montado por shell',
     correcao: 'Chame o programa direto, com lista de argumentos e sem shell (execFile, subprocess com lista).',
     padroes: [
-      { ext: JS, re: /(?<![\w.])(?:child_process\.|cp\.|require\(\s*["'](?:node:)?child_process["']\s*\)\.)?exec(?:Sync)?\(\s*(?:`[^`]{0,300}?\$\{|["'][^"'\n]{0,300}["']\s*\+)/ },
+      { ext: JS, re: /(?<![\w.])(?:child_process\.|childProcess\.|cp\.|require\(\s*["'](?:node:)?child_process["']\s*\)\.)?(?:exec(?:Sync)?|execAsync|execPromise|execP)\(\s*(?:`[^`]{0,300}?\$\{|["'][^"'\n]{0,300}["']\s*\+)/ },
       { ext: JS, re: /\bshell\s*:\s*true\b/ },
+      { ext: JS, re: /\b(?:spawn|execFile)(?:Sync)?\(\s*["'](?:\/bin\/)?(?:ba|z)?sh["']\s*,\s*\[\s*["']-c["']\s*,(?!\s*["'][^"'\n]*["']\s*\])/ },
+      { ext: JVM, re: /\bProcessBuilder\(\s*"(?:(?:\/bin\/)?(?:ba)?sh"\s*,\s*"-c|cmd(?:\.exe)?"\s*,\s*"\/c)"\s*,(?!\s*"[^"\n]*"\s*\))/i },
+      { ext: RB, re: /(?<![\w.])(?:system|exec|spawn|IO\.popen|Open3\.\w{1,20})[( ]\s{0,9}"[^"\n]{0,300}#\{|(?:^|[=(\[,{\s])`[^`\n]{0,300}#\{|%x[({[][^\n]{0,300}#\{/m },
       { ext: PY, re: /\bos\.(?:system|popen)\(|\bshell\s*=\s*True\b/ },
       { ext: PHP, re: /(?<![\w>:$])(?:shell_exec|system|passthru|proc_open|popen|exec)\([^)\n]{0,200}\$/ },
       { ext: JVM, re: /\.exec\(\s*"[^"\n]{0,200}(?:"\s*\+|\$)/ },
@@ -139,8 +158,8 @@ export const REGRAS = [
     titulo: 'Texto executado como código',
     correcao: 'Troque por uma tabela de funções permitidas ou por um leitor de dados (JSON.parse, ast.literal_eval).',
     padroes: [
-      { ext: JS, re: /(?<![\w.$])eval\(|\bnew\s+Function\(/ },
-      { ext: PY, re: /(?<![\w.]|\bdef\s{1,5})(?:eval|exec)\(/ },
+      { ext: JS, re: /(?<![\w.$])(?:(?:window|globalThis|self|global)\s{0,5}\.\s{0,5})?eval\s{0,5}\((?![\w\s,:]{0,80}\)[ \t]{0,5}\{)|\bnew\s{1,20}Function\s{0,5}\(/ },
+      { ext: PY, re: /(?<![\w.]|\bdef\s{1,5})(?:eval|exec)\s{0,5}\(/ },
       { ext: PHP, re: /(?<![\w>:$])eval\(/ },
     ],
   },
@@ -174,7 +193,8 @@ export const REGRAS = [
     titulo: 'HTML inserido sem limpeza (XSS)',
     correcao: 'Use textContent ou o escape do framework. Se precisar de HTML, limpe com DOMPurify na mesma linha.',
     padroes: [
-      { ext: JS, re: /\.(?:innerHTML|outerHTML)\s*\+?=(?!=)(?!\s*(["'])[^"'\n]*\1\s*(?:[;,)}]|$))/m, exceto: /DOMPurify\.sanitize\(/ },
+      { ext: JS, re: /(?:\.|\[\s{0,5}["'])(?:innerHTML|outerHTML)(?:["']\s{0,5}\])?\s*\+?=(?!=)(?!\s*(?:(["'])[^"'\n]*\1|`(?:(?!\$\{)[^`]){0,2000}`)\s*(?:[;,)}]|$))/m, exceto: /DOMPurify\.sanitize\(/ },
+      { ext: JS, re: /\$\([^)\n]{0,200}\)\.html\(\s*(?!\)|(?:"[^"\n]*"|'[^'\n]*'|`(?:(?!\$\{)[^`]){0,2000}`)\s*\))/, exceto: /DOMPurify\.sanitize\(/ },
       { ext: JS, re: /\.insertAdjacentHTML\(|\bdocument\.write(?:ln)?\(/, exceto: /DOMPurify\.sanitize\(/ },
       { ext: JS, re: /\bdangerouslySetInnerHTML\b|\bv-html\s*=|\{@html\b|\bset:html\s*=/, exceto: /DOMPurify\.sanitize\(/, janela: 3 },
       { ext: JS, re: /\bbypassSecurityTrust(?:Html|Script|Url|ResourceUrl|Style)\(/ },
@@ -233,7 +253,10 @@ export const REGRAS = [
     id: 'WEB-007', nivel: 'bloqueia', ref: 'CWE-922, ASVS V14',
     titulo: 'Token ou dado sensível no armazenamento do navegador',
     correcao: 'Guarde a sessão em cookie HttpOnly. Script injetado lê o localStorage.',
-    padroes: [{ ext: JS, re: new RegExp(`\\b(?:localStorage|sessionStorage)(?:\\.setItem\\(\\s*|\\[\\s*)(?:["'\`][^"'\`\\n]{0,80}|[\\w.]{0,60})${SENSIVEL}`, 'i') }],
+    padroes: [
+      { ext: JS, re: new RegExp(`\\b(?:localStorage|sessionStorage)\\.setItem\\(\\s*(?:["'\`][^"'\`\\n]{0,80}|[\\w.]{0,60})${SENSIVEL}`, 'i') },
+      { ext: JS, re: new RegExp(`\\b(?:localStorage|sessionStorage)(?:\\[\\s{0,9}(?:["'\`][^"'\`\\n]{0,80}|[\\w.]{0,60})${SENSIVEL}[^\\]\\n]{0,80}\\]|\\.\\w{0,60}${SENSIVEL}\\w{0,60})\\s{0,9}=(?!=)`, 'i') },
+    ],
   },
   {
     id: 'WEB-008', nivel: 'bloqueia', ref: 'CWE-346, ASVS V3',

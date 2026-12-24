@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
-import { RAIZ, analisar, achadoArquivoSecreto, achadoNaoLido, ehArquivoSecreto, extensao, formatar, ignorado, lerConfig } from './motor.mjs';
+import { fileURLToPath } from 'node:url';
+import { RAIZ, analisar, achadoArquivoSecreto, achadoNaoLido, ehArquivoSecreto, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
 import { EXT_CODIGO, EXT_TEXTO } from './regras.mjs';
 
 const LIMITE = 5 * 1024 * 1024;
@@ -27,13 +27,14 @@ function temCommit(raiz) {
 
 const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--submodule=short'];
 
-// Arquivos mudados, com o modo e o objeto novo de cada um. Link e submódulo ficam de fora.
-function mudados(raiz, refs) {
+// Arquivos mudados, com o modo e o objeto novo de cada um. Link fica de fora. Submódulo é avisado.
+function mudados(raiz, refs, pulados) {
   const campos = listar(raiz, ['diff', '--raw', '-z', '--no-abbrev', ...DIFF, '--diff-filter=ACMT', ...refs, '--']);
   const saida = new Map();
   for (let i = 0; i + 1 < campos.length; i += 2) {
     const [, modo, , objeto] = campos[i].split(' ');
     if (modo.startsWith('100')) saida.set(campos[i + 1], objeto);
+    else if (modo === '160000') pulados.push({ arquivo: campos[i + 1], motivo: 'é outro repositório git' });
   }
   return saida;
 }
@@ -65,7 +66,8 @@ function lerDisco(raiz, arquivos, pulados) {
   for (const a of arquivos) {
     const completo = path.join(raiz, a);
     const info = fs.lstatSync(completo, { throwIfNoEntry: false });
-    if (info?.isDirectory()) pulados.push({ arquivo: a, motivo: 'é outro repositório git' });
+    if (!info) pulados.push({ arquivo: a, motivo: 'está no git, mas não abriu no disco' });
+    if (info?.isDirectory() && !pulados.some((p) => p.arquivo === a)) pulados.push({ arquivo: a, motivo: 'é outro repositório git' });
     if (!info?.isFile()) continue; // apagado, link ou outro repositório
     saida.set(a, () => (info.size > LIMITE ? null : fs.readFileSync(completo)));
   }
@@ -90,12 +92,16 @@ function lerObjetos(raiz, objetos) {
   return new Map([...objetos].map(([a, id]) => [a, () => dados.get(id) ?? null]));
 }
 
-// Devolve o texto, ou null se for binário. O PowerShell 5.1 grava UTF-16 por padrão.
+// Devolve as leituras possíveis do texto, ou null se for binário. O PowerShell 5.1 grava UTF-16 por padrão.
+// A marca de UTF-16 pode ser falsa, num arquivo que o programa lê como UTF-8: valem as duas leituras.
 function decodificar(dados) {
-  if (dados[0] === 0xff && dados[1] === 0xfe) return new TextDecoder('utf-16le').decode(dados);
-  if (dados[0] === 0xfe && dados[1] === 0xff) return new TextDecoder('utf-16be').decode(dados);
-  return dados.subarray(0, 8000).includes(0) ? null : dados.toString('utf8');
+  const marca = dados[0] === 0xff && dados[1] === 0xfe ? 'utf-16le' : dados[0] === 0xfe && dados[1] === 0xff ? 'utf-16be' : null;
+  if (marca) return [new TextDecoder(marca).decode(dados), dados.toString('utf8')];
+  return dados.subarray(0, 8000).includes(0) ? null : [dados.toString('utf8')];
 }
+
+// "assume-unchanged" e "skip-worktree" fazem o git esconder a mudança.
+const escondidos = (raiz) => listar(raiz, ['ls-files', '-v', '-z']).filter((l) => /^[a-z] /.test(l) || (l[0] === 'S' && fs.existsSync(path.join(raiz, l.slice(2))))).map((l) => l.slice(2));
 
 export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
   const topo = git(raiz, ['rev-parse', '--show-prefix']).toString('utf8').trim();
@@ -104,6 +110,8 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
   const config = lerConfig(raiz);
   const cabeca = () => (temCommit(raiz) ? 'HEAD' : VAZIA);
   const pulados = [];
+  const dispensas = [];
+  const ignorados = {};
   let leitores;
   let linhas = new Map();
 
@@ -111,8 +119,9 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
     leitores = lerDisco(raiz, new Set(listar(raiz, ['ls-files', '-z', '-c', '-o', '--exclude-standard'])), pulados);
   } else if (modo === 'alterados') {
     const refs = [cabeca()];
-    const nomes = [...mudados(raiz, refs).keys()];
+    const nomes = [...mudados(raiz, refs, pulados).keys()];
     linhas = linhasNovas(raiz, refs, nomes);
+    for (const a of escondidos(raiz)) pulados.push({ arquivo: a, motivo: 'marcado para o git não ver mudança' });
     leitores = lerDisco(raiz, new Set([...nomes, ...listar(raiz, ['ls-files', '-z', '-o', '--exclude-standard'])]), pulados);
   } else if (modo === 'preparados' || modo === 'base') {
     let refs = ['--cached', modo === 'preparados' ? cabeca() : ''];
@@ -120,7 +129,7 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
       if (base !== '@{upstream}' && !/^[A-Za-z0-9][\w./-]*$/.test(base ?? '')) throw new Error('referência de base inválida');
       refs = [git(raiz, ['merge-base', base, 'HEAD']).toString('utf8').trim(), 'HEAD'];
     }
-    const objetos = mudados(raiz, refs);
+    const objetos = mudados(raiz, refs, pulados);
     linhas = linhasNovas(raiz, refs, [...objetos.keys()]);
     leitores = lerObjetos(raiz, objetos);
   } else {
@@ -130,23 +139,25 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
   const achados = [];
   let lidos = 0;
   for (const [arquivo, ler] of leitores) {
-    if (ignorado(arquivo, config)) continue;
-    if (ehArquivoSecreto(arquivo)) achados.push(achadoArquivoSecreto(arquivo));
+    const entrada = ignorado(arquivo, config);
+    if (entrada && entrada !== true) ignorados[entrada] = (ignorados[entrada] ?? 0) + 1;
+    // Pasta ignorada não esconde arquivo de segredo. Só o caminho exato dispensa.
+    if (ehArquivoSecreto(arquivo) && !(entrada && !String(entrada).endsWith('/'))) achados.push(achadoArquivoSecreto(arquivo));
+    if (entrada) continue;
     const dados = ler();
-    const texto = dados && decodificar(dados);
-    if (texto === null) {
+    const textos = dados && decodificar(dados);
+    if (!textos) {
       const motivo = dados ? 'parece binário' : 'maior que 5 MB';
       const ext = extensao(arquivo);
-      if (EXT_CODIGO.has(ext) || (dados && EXT_TEXTO.has(ext))) achados.push(achadoNaoLido(arquivo, motivo));
+      if ((EXT_CODIGO.has(ext) && (dados || !/\.ipynb$/i.test(arquivo))) || (dados && EXT_TEXTO.has(ext))) achados.push(achadoNaoLido(arquivo, motivo));
       else if (!dados || !MIDIA.test(arquivo)) pulados.push({ arquivo, motivo });
       continue;
     }
     lidos += 1;
     // Em UTF-16 o git conta linhas de outro jeito: vale o arquivo inteiro.
-    const utf16 = dados[0] >= 0xfe && dados[1] >= 0xfe;
-    achados.push(...analisar(arquivo, texto, utf16 ? null : linhas.get(arquivo) ?? null));
+    for (const texto of textos) achados.push(...analisar(arquivo, texto, textos.length > 1 ? null : linhas.get(arquivo) ?? null, dispensas));
   }
-  return { achados, pulados, lidos };
+  return { achados, pulados, dispensas, ignorados, lidos };
 }
 
 function principal(args) {
@@ -163,7 +174,9 @@ function principal(args) {
   if (json) console.log(JSON.stringify(r, null, 2));
   else {
     if (r.achados.length) console.log(formatar(r.achados));
-    for (const p of r.pulados) console.log(`[NÃO ANALISADO] ${p.arquivo}: ${p.motivo}`);
+    for (const p of r.pulados) console.log(`[NÃO ANALISADO] ${nomeLimpo(p.arquivo)}: ${p.motivo}`);
+    for (const d of r.dispensas) console.log(`[DISPENSADO] ${d.id} ${nomeLimpo(d.arquivo)}:${d.linha}`);
+    for (const [entrada, n] of Object.entries(r.ignorados)) console.log(`[IGNORADO] ${n} arquivo(s) por "${nomeLimpo(entrada)}" em .securecode/config.json`);
     console.log(`SecureCode: ${r.lidos} arquivo(s) lido(s), ${bloqueios} bloqueio(s), ${r.achados.length - bloqueios} aviso(s).`);
     if (!r.lidos) console.log('Nada foi conferido. Se já houve commit, use --base <branch de destino>.');
   }
@@ -173,7 +186,7 @@ function principal(args) {
 function chamadoDireto() {
   // Importado pelo hook, argv[1] pode ser só o nome do agente.
   const p = process.argv[1];
-  return Boolean(p && fs.existsSync(p) && import.meta.url === pathToFileURL(fs.realpathSync(p)).href);
+  return Boolean(p && fs.existsSync(p) && fs.realpathSync.native(fileURLToPath(import.meta.url)) === fs.realpathSync.native(p));
 }
 
 if (chamadoDireto()) {

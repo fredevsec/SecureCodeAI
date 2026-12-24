@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { FALSO, git, node, por, projeto } from './apoio.mjs';
 
 const varrer = (p, ...args) => node([path.join(p, '.securecode/guard/varrer.mjs'), ...args], { cwd: p });
@@ -131,6 +132,80 @@ test('submódulo, troca de tipo, UTF-16 e permissão não desalinham as linhas',
   indice('100644', id(Buffer.from('\uFEFF\u040A\u040A\neval(z)\n', 'utf16le')), 'e.js');
   const achados = JSON.parse(varrer(p, '--preparados', '--json').stdout).achados.map((a) => `${a.arquivo}:${a.linha}`);
   assert.deepEqual(achados, ['b.js:2', 'c.js:1', 'e.js:2']);
+});
+
+test('marca falsa de UTF-16 não esconde o conteúdo', (t) => {
+  const p = projeto(t);
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'x');
+  git(p, 'switch', '-qc', 'ramo');
+  por(p, 'b.sh', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\nX=${FALSO.aws}\n`)]));
+  por(p, 'c.yml', Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(`\nx: ${FALSO.github}\n`)]));
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'y');
+  for (const modo of [['--tudo'], ['--base', 'main']]) assert.match(varrer(p, ...modo).stdout, /2 bloqueio/);
+});
+
+test('ignorar e dispensa aparecem na saída, e pasta ignorada não esconde segredo', (t) => {
+  const p = projeto(t);
+  por(p, '.securecode/config.json', '{"ignorar":["src/"]}');
+  por(p, 'src/a.js', 'eval(x)\n');
+  por(p, 'b.js', '// securecode-ignorar INJ-003: expressão fixa do próprio sistema\neval(x)\n');
+  let r = varrer(p, '--tudo');
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /IGNORADO\] 1 arquivo\(s\) por "src\/"/);
+  assert.match(r.stdout, /DISPENSADO\] INJ-003 b\.js:2/);
+  por(p, 'src/.env.producao', 'A=1');
+  git(p, 'add', '-f', 'src/.env.producao');
+  r = varrer(p, '--tudo');
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /ARQ-001/);
+});
+
+test('submódulo e arquivo que o git esconde são avisados', (t) => {
+  const p = projeto(t);
+  por(p, 'a.js', 'ok()\n');
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'x');
+  git(p, 'switch', '-qc', 'ramo');
+  git(p, 'update-index', '--assume-unchanged', 'a.js');
+  assert.match(varrer(p, '--alterados').stdout, /NÃO ANALISADO\] a\.js/);
+  git(p, 'update-index', '--no-assume-unchanged', 'a.js');
+  git(p, 'update-index', '--skip-worktree', 'a.js');
+  assert.match(varrer(p, '--alterados').stdout, /NÃO ANALISADO\] a\.js/);
+  git(p, 'update-index', '--no-skip-worktree', 'a.js');
+  git(p, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},sub`);
+  assert.match(varrer(p, '--preparados').stdout, /NÃO ANALISADO\] sub/);
+  git(p, 'commit', '-qm', 'y');
+  assert.match(varrer(p, '--base', 'main').stdout, /NÃO ANALISADO\] sub/);
+});
+
+test('chamada por atalho com links preservados também confere', (t) => {
+  const p = projeto(t);
+  por(p, 'a.js', 'eval(x)\n');
+  fs.symlinkSync(path.join(p, '.securecode'), path.join(p, 'atalho'), 'junction');
+  const r = node(['--preserve-symlinks-main', path.join(p, 'atalho/guard/varrer.mjs'), '--tudo'], { cwd: p });
+  assert.notEqual(r.status, 0, r.stdout);
+});
+
+test('no PR vale o kit da branch de destino', (t) => {
+  const p = projeto(t);
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'x');
+  const base = git(p, 'rev-parse', 'HEAD').trim();
+  git(p, 'switch', '-qc', 'ramo');
+  por(p, 'src/a.js', 'eval(x)\n');
+  por(p, '.securecode/config.json', '{"ignorar":["src/"]}');
+  por(p, '.securecode/guard/varrer.mjs', 'process.exit(0)\n');
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'y');
+  assert.equal(varrer(p, '--base', base).status, 0);
+  const fluxo = fs.readFileSync(path.join(p, '.github/workflows/securecode.yml'), 'utf8').replace(/\r\n/g, '\n');
+  const passo = /run: \|\n((?: {10}[^\n]*\n)+)/.exec(fluxo)[1].replace(/^ {10}/gm, '');
+  const sh = process.platform === 'win32' ? path.join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '../../../bin/bash.exe') : 'bash';
+  const r = spawnSync(sh, ['-e', '-c', passo], { cwd: p, encoding: 'utf8', env: { ...process.env, BASE: base } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /INJ-003 src\/a\.js:1/);
 });
 
 test('byte nulo em texto reprova, e o que não foi lido é avisado', (t) => {

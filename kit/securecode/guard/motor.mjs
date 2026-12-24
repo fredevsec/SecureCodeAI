@@ -9,11 +9,12 @@ export const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const IGNORAR = /securecode-ignorar[ \t]+([A-Z]{3}-\d{3})(?:[ \t]*:[ \t]*(\S[^\n]{9,}))?/;
 const TESTE = /(?:^|\/)(?:tests?|testes|__tests__|specs?|fixtures|cypress|e2e|androidTest)\/|\.(?:test|spec)\.\w+$|_test\.(?:go|py|dart|rb)$|(?:^|\/)test_[^/]+\.py$/i;
 const COMENTARIO = {
-  barra: /^\s*(?:\/\/|\*\s)/,
+  barra: /^\s*\/\//,
   cerquilha: /^\s*#(?!\{|\[)/,
 };
 const EXT_CERQUILHA = new Set(['py', 'rb', 'yml', 'yaml', 'sh', 'tf', 'toml', 'php']);
 
+// Mudou aqui? Mude também NOME_SECRETO, em comandos.mjs.
 const ARQUIVO_SECRETO = /^(?:\.env(?:\..+)?|.+\.env|.+\.(?:pem|p12|pfx|jks|keystore|p8|mobileprovision)|id_(?:rsa|dsa|ecdsa|ed25519)|\.netrc|\.pypirc|key\.properties|service-?account.*\.json|.*-credentials\.json|credentials\.json)$/i;
 const ARQUIVO_EXEMPLO = /\.(?:example|exemplo|sample|template|dist)$|^(?:example|exemplo|sample)\.env$/i;
 
@@ -28,8 +29,10 @@ export function extensao(caminho) {
   const nome = path.posix.basename(barras(caminho)).toLowerCase();
   if (nome === '.env' || nome.startsWith('.env.')) return 'env';
   if (nome.endsWith('.blade.php')) return 'php';
+  if (/^(?:dockerfile|containerfile)(?:\.|$)|\.dockerfile$/.test(nome)) return '';
   const i = nome.lastIndexOf('.');
-  return i > 0 ? nome.slice(i + 1) : '';
+  const ext = i > 0 ? nome.slice(i + 1) : '';
+  return { htm: 'html', phtml: 'php', ipynb: 'py' }[ext] ?? ext;
 }
 
 export function lerConfig(raiz = RAIZ) {
@@ -42,11 +45,12 @@ export function lerConfig(raiz = RAIZ) {
   return config;
 }
 
+// Devolve a entrada que ignora o arquivo, ou false.
 // Pasta termina com "/". Sem barra no fim, vale só o arquivo exato.
 export function ignorado(relativo, config) {
   const alvo = barras(relativo);
   if (alvo === '.securecode/guard/regras.mjs') return true; // os próprios padrões se acusariam
-  return config.ignorar.some((p) => (p.endsWith('/') ? alvo.startsWith(p) : alvo === p));
+  return config.ignorar.find((p) => (p.endsWith('/') ? alvo.startsWith(p) : alvo === p)) ?? false;
 }
 
 export function temIgnorar(texto) {
@@ -57,28 +61,78 @@ function ehComentario(linha, ext) {
   return EXT_CERQUILHA.has(ext) ? COMENTARIO.cerquilha.test(linha) || (ext === 'php' && COMENTARIO.barra.test(linha)) : COMENTARIO.barra.test(linha);
 }
 
-// linhas: conjunto de linhas (a partir de 1) que interessam. Sem ele, vale o arquivo todo.
-export function analisar(caminho, texto, linhas = null) {
-  const ext = extensao(caminho);
-  const conteudo = texto.replace(/\r\n/g, '\n');
-  const lista = conteudo.split('\n');
-  // CR sozinho encerra linha no JavaScript, mas o git não conta: só a busca o enxerga.
-  const busca = conteudo.replace(/\r/g, '\n');
-  const inicios = [0];
-  for (const l of lista) inicios.push(inicios[inicios.length - 1] + l.length + 1);
-  const linhaDe = (pos) => {
-    let a = 0;
-    let b = lista.length - 1;
-    while (a < b) {
-      const m = (a + b + 1) >> 1;
-      if (inicios[m] <= pos) a = m;
-      else b = m - 1;
+// "exceto" não pode ser atendido por um comentário na mesma linha.
+function semComentario(linha, ext) {
+  const t = linha.replace(/\/\*(?:[^*\n]|\*(?!\/)){0,2000}\*\//g, ' ');
+  const semCerquilha = EXT_CERQUILHA.has(ext) ? t.replace(/(^|\s)#[^\n]*/, '$1') : t;
+  return EXT_CERQUILHA.has(ext) && ext !== 'php' ? semCerquilha : semCerquilha.replace(/(^|[^:])\/\/[^\n]*/, '$1');
+}
+
+// No notebook, cada linha de código é um texto JSON. Abre o texto sem mudar o número das linhas.
+function celulas(texto) {
+  return texto.split('\n').map((l) => {
+    const m = /^\s*("(?:[^"\\]|\\.)*"),?\s*$/.exec(l);
+    if (!m) return l;
+    try {
+      return JSON.parse(m[1]).replace(/\n$/, '').replace(/\r?\n/g, '\r'); // a busca trata \r como quebra, sem mudar a contagem
+    } catch {
+      return l;
     }
-    return a;
+  }).join('\n');
+}
+
+function buscarLinha(inicios, pos) {
+  let a = 0;
+  let b = inicios.length - 1;
+  while (a < b) {
+    const m = (a + b + 1) >> 1;
+    if (inicios[m] <= pos) a = m;
+    else b = m - 1;
+  }
+  return a;
+}
+
+function iniciosDe(lista) {
+  const inicios = [];
+  let pos = 0;
+  for (const l of lista) {
+    inicios.push(pos);
+    pos += l.length + 1;
+  }
+  return inicios;
+}
+
+// linhas: conjunto de linhas (a partir de 1) que interessam. Sem ele, vale o arquivo todo.
+// dispensas: false desliga a dispensa. Uma lista recebe as que foram usadas.
+export function analisar(caminho, texto, linhas = null, dispensas = null) {
+  const ext = extensao(caminho);
+  const conteudo = (/\.ipynb$/i.test(caminho) ? celulas(texto) : texto).replace(/\r\n/g, '\n');
+  const lista = conteudo.split('\n');
+  // CR, U+2028 e U+2029 encerram linha no JavaScript, mas o git não conta: só a busca os enxerga.
+  const busca = conteudo.replace(/[\r\u2028\u2029]/g, '\n');
+  const inicios = iniciosDe(lista);
+  const linhaDe = (pos) => buscarLinha(inicios, pos);
+  const listaBusca = busca.split('\n');
+  const iniciosBusca = iniciosDe(listaBusca);
+  // "* texto" só é comentário dentro de um bloco aberto com /*. Guarda se cada linha começa dentro de um.
+  let blocos = null;
+  const emBloco = (n) => {
+    if (!blocos) {
+      let dentro = false;
+      blocos = listaBusca.map((l) => {
+        const antes = dentro;
+        const abre = l.lastIndexOf('/*');
+        if (abre > l.lastIndexOf('*/')) dentro = dentro || !/["'`]/.test(l.slice(0, abre));
+        else if (l.includes('*/')) dentro = false;
+        return antes;
+      });
+    }
+    return blocos[n] && /^\s*\*/.test(listaBusca[n]) && !/\*\/.*\S/.test(listaBusca[n]);
   };
 
   const achados = [];
   const vistos = new Set();
+  const dispensados = new Set();
   const alvo = barras(caminho);
   for (const regra of REGRAS) {
     if (regra.foraDe?.test(alvo)) continue;
@@ -86,23 +140,36 @@ export function analisar(caminho, texto, linhas = null) {
     for (const p of regra.padroes) {
       if (p.ext && !p.ext.includes(ext)) continue;
       const re = new RegExp(p.re.source, [...new Set(`${p.re.flags}g`)].join(''));
+      const isentas = new Map(); // o trecho é lido uma vez só, mesmo com mil achados na linha
+      const isenta = (ini, ate) => {
+        const chave = `${ini}:${ate}`;
+        if (!isentas.has(chave)) isentas.set(chave, p.exceto.test(lista.slice(ini, ate).map((l) => semComentario(l, ext)).join('\n')));
+        return isentas.get(chave);
+      };
       for (let m; (m = re.exec(busca));) {
         if (!m[0]) re.lastIndex += 1;
         const ini = linhaDe(m.index);
         const fim = linhaDe(m.index + Math.max(m[0].length - 1, 0));
         const chave = `${regra.id}:${ini}`;
-        if (vistos.has(chave)) continue;
+        if (vistos.has(chave) || dispensados.has(chave)) continue;
         if (linhas && !intersecta(linhas, ini + 1, fim + 1)) continue;
-        if (!regra.id.startsWith('SEG-') && ehComentario(busca.slice(busca.lastIndexOf('\n', m.index - 1) + 1, m.index + 80).replace(/^\n+/, ''), ext)) {
-          // O trecho pode ter engolido o código de baixo: volta a procurar no fim da linha do comentário.
+        if (!regra.id.startsWith('SEG-')) {
           let pos = m.index;
           while (busca[pos] === '\n') pos += 1;
-          const quebra = busca.indexOf('\n', pos);
-          re.lastIndex = quebra < 0 ? busca.length : quebra;
+          const n = buscarLinha(iniciosBusca, pos);
+          if (ehComentario(listaBusca[n], ext) || (!EXT_CERQUILHA.has(ext) || ext === 'php') && emBloco(n)) {
+            // O trecho pode ter engolido o código de baixo: volta a procurar no fim da linha do comentário.
+            re.lastIndex = iniciosBusca[n] + listaBusca[n].length;
+            continue;
+          }
+        }
+        if (p.isento?.(m, busca[m.index - 1] ?? '')) continue;
+        if (p.exceto && isenta(ini, fim + 1 + (p.janela ?? 0))) continue;
+        if (dispensas !== false && dispensada(regra.id, lista, ini)) {
+          dispensados.add(chave);
+          dispensas?.push({ id: regra.id, arquivo: barras(caminho), linha: ini + 1 });
           continue;
         }
-        if (p.exceto && p.exceto.test(lista.slice(ini, fim + 1 + (p.janela ?? 0)).join('\n'))) continue;
-        if (dispensada(regra.id, lista, ini)) continue;
         vistos.add(chave);
         achados.push({ id: regra.id, nivel, arquivo: barras(caminho), linha: ini + 1, ate: fim + 1, titulo: regra.titulo, correcao: regra.correcao, ref: regra.ref });
       }
@@ -143,8 +210,11 @@ export function achadoNaoLido(caminho, motivo) {
   };
 }
 
+// Nome de arquivo com quebra de linha não pode criar uma linha falsa no log.
+export const nomeLimpo = (nome) => String(nome).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?');
+
 export function formatar(achados) {
   return achados
-    .map((a) => `[${a.nivel === 'bloqueia' ? 'BLOQUEIA' : 'AVISO'}] ${a.id} ${a.arquivo}:${a.linha}\n  ${a.titulo} (${a.ref})\n  Como corrigir: ${a.correcao}`)
+    .map((a) => `[${a.nivel === 'bloqueia' ? 'BLOQUEIA' : 'AVISO'}] ${a.id} ${nomeLimpo(a.arquivo)}:${a.linha}\n  ${a.titulo} (${a.ref})\n  Como corrigir: ${a.correcao}`)
     .join('\n');
 }

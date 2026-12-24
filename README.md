@@ -34,8 +34,25 @@ A conferência no commit vale só no clone em que você rodou `--git-hooks`. Em 
 
 1. **Claude Code** 2.1.295 ou mais novo: abra o projeto e aceite a confiança na pasta. Em versão anterior, uma falha da própria trava deixa a ação passar.
 2. **Codex:** confie no projeto e aprove os hooks com `/hooks`. Sem isso eles **não rodam**. Repita quando o kit mudar os hooks.
-3. **GitHub:** na proteção da branch principal, exija PR, uma aprovação e os quatro testes do fluxo SecureCode.
-4. Teste a trava: peça ao agente para criar um arquivo com `eval(x)`. Ele deve ser recusado.
+3. **GitHub:** na proteção da branch principal, exija PR, uma aprovação, **Require review from Code Owners** e os quatro testes do fluxo SecureCode. Sem a opção de Code Owners, o `CODEOWNERS` só sugere revisor. O fluxo confere envio direto em `main` e `master`: com outro nome, ajuste `branches`.
+4. Crie `.github/CODEOWNERS`, trocando `@sua-conta`:
+
+   ```
+   /.securecode/       @sua-conta
+   /.claude/           @sua-conta
+   /.codex/            @sua-conta
+   /.agents/           @sua-conta
+   /.githooks/         @sua-conta
+   /.github/           @sua-conta
+   /AGENTS.md          @sua-conta
+   /CLAUDE.md          @sua-conta
+   /.mcp.json          @sua-conta
+   .gitleaks.toml      @sua-conta
+   .gitleaksignore     @sua-conta
+   .semgrepignore      @sua-conta
+   osv-scanner.toml    @sua-conta
+   ```
+5. Teste a trava: peça ao agente para criar um arquivo com `eval(x)`. Ele deve ser recusado.
 
 ## Como funciona
 
@@ -43,7 +60,7 @@ A conferência no commit vale só no clone em que você rodou `--git-hooks`. Em 
 |---|---|---|
 | Instruções | `AGENTS.md`, regras por área e skills: requisitos, ameaças, design, teste de abuso | O modelo pode errar |
 | Travas do agente | Recusam código inseguro, segredo, leitura de `.env` e comando perigoso. Conferem de novo no fim do turno | Acham padrão conhecido. Dá para contornar |
-| Commit | Confere as linhas preparadas | `--no-verify` pula |
+| Commit | Confere as linhas preparadas | `--no-verify` pula, e `git merge` sem conflito não passa por ele |
 | GitHub | Regras do kit, gitleaks, OSV-Scanner e Semgrep | Só barra se for obrigatório na branch |
 
 | Etapa do SSDLC | Função do SAMM | Onde está no kit |
@@ -70,16 +87,19 @@ node .securecode/guard/varrer.mjs --alterados
 
 Outros modos: `--tudo`, `--preparados`, `--base main` e `--json`.
 
-**Alarme falso:** ponha na linha, ou na anterior, `securecode-ignorar REG-000: motivo`, com motivo de 10 letras ou mais. O agente precisa da sua confirmação para fazer isso no Claude, e no Codex só você faz. Para uma pasta de código de terceiros, use `ignorar` em `.securecode/config.json`, com barra no fim: `"vendor/"`.
+**Alarme falso:** ponha na linha, ou na anterior, `securecode-ignorar REG-000: motivo`, com motivo de 10 letras ou mais. O agente precisa da sua confirmação para fazer isso no Claude, e no Codex só você faz. Para uma pasta de código de terceiros, use `ignorar` em `.securecode/config.json`, com barra no fim: `"vendor/"`. Pasta ignorada não esconde arquivo de segredo: para isso, liste o caminho exato. A saída sempre mostra o que foi ignorado e dispensado.
 
 ## Limites conhecidos
 
-- No Claude Code, a leitura de `.env` é recusada na ferramenta de leitura e nos comandos comuns. No Codex, só nos comandos.
+- No Claude Code, a leitura de `.env` é recusada nas ferramentas de leitura e busca e nos comandos comuns. No Codex, nos comandos e nas ferramentas MCP.
+- Em ferramenta MCP, a trava procura caminho e texto pelos nomes usuais dos campos. Formato fora do comum só é conferido no fim do turno.
 - Submódulo e repositório git dentro do projeto não são lidos. A varredura avisa.
 - As travas olham texto. Senha só com letras, código disfarçado, dado que atravessa vários arquivos e falha de lógica passam por elas.
 - O fim do turno confere o que não teve commit e os commits à frente da branch principal. Commit direto na principal, sem repositório remoto, só é visto no próprio commit e no GitHub.
 - Comando de terminal é conferido por padrão de texto. A barreira real é o sandbox do agente. No Codex, prefira `workspace-write` com aprovação sob pedido.
-- O agente pode propor mudança nas próprias regras num PR. Ponha `.securecode/`, `.claude/`, `.codex/` e `.github/` no `CODEOWNERS`.
+- No PR, a varredura usa o kit da branch de destino. O próprio fluxo em `.github/` ainda pode ser mudado pelo PR: por isso o `CODEOWNERS`.
+- Arquivo de dados com mais de 5 MB (JSON, CSV, SQL) não é lido. A varredura avisa, mas não reprova. Código desse tamanho reprova.
+- Se a varredura do fim do turno passar do tempo, o Claude Code segue sem ela.
 - O Semgrep do CI baixa as regras do registro dele a cada execução. O código não é enviado.
 
 ## Desenvolver o kit

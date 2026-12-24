@@ -5,10 +5,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { RAIZ, analisar, barras, ehArquivoSecreto, formatar, ignorado, lerConfig, temIgnorar } from './motor.mjs';
+import { RAIZ, analisar, barras, ehArquivoSecreto, formatar, ignorado, lerConfig, nomeLimpo, temIgnorar } from './motor.mjs';
 import { avaliarComando, ehProtegido } from './comandos.mjs';
 import { varrer } from './varrer.mjs';
 
+const LIMITE = 5 * 1024 * 1024;
 const agente = process.argv.includes('codex') ? 'codex' : 'claude';
 
 class Bloqueio extends Error {}
@@ -32,6 +33,13 @@ function nomeDisfarcado(caminho) {
   return partes.some((p) => p.includes(':') || (/[. ]$/.test(p) && p !== '.' && p !== '..'));
 }
 
+// O nome que o Windows abriria de verdade: sem o que vem depois de ":" e sem ponto ou espaço no fim.
+function nomeReal(caminho) {
+  if (!nomeDisfarcado(caminho)) return caminho;
+  const [, disco, resto] = /^((?:\/\/\?\/)?[A-Za-z]:(?=\/)|)(.*)$/s.exec(barras(caminho));
+  return disco + resto.split('/').map((p) => (/^\.{1,2}$/.test(p) ? p : p.replace(/:.*$/s, '').replace(/[. ]+$/, ''))).join('/');
+}
+
 function relativo(caminho, cwd) {
   if (nomeDisfarcado(caminho)) throw new Bloqueio('nome de arquivo com ":" ou terminado em ponto ou espaço');
   let real = path.resolve(cwd, caminho);
@@ -51,12 +59,16 @@ function lerPatch(texto) {
   const arquivos = [];
   let atual = null;
   for (const linha of texto.split(/\r?\n/)) {
-    const m = /^\s*\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$/.exec(linha);
+    const m = /^(\s*)\*\*\* (Add File|Update File|Delete File|Move to): (.+?)\s*$/.exec(linha);
     if (m) {
-      if (m[1] === 'Move to') arquivos.push((atual = { caminho: m[2], linhas: atual ? atual.linhas : [] }));
-      else arquivos.push((atual = { caminho: m[2], linhas: [] }));
-    } else if (atual && linha.startsWith('+')) atual.linhas.push(linha.slice(1));
-    else if (atual && linha.startsWith('@@')) atual.linhas.push('');
+      const antes = atual;
+      arquivos.push((atual = { caminho: m[3], linhas: m[2] === 'Move to' && antes ? antes.linhas : [] }));
+      // Com espaço antes, pode ser só uma linha de contexto: o que vier vale também para o arquivo anterior.
+      if (m[2] === 'Move to' && antes) atual.dois = antes.dois;
+      else atual.dois = m[1] && antes ? [atual.linhas, ...antes.dois] : [atual.linhas];
+    } else if (atual && (linha.startsWith('+') || linha.startsWith('@@'))) {
+      for (const linhas of atual.dois) linhas.push(linha.startsWith('+') ? linha.slice(1) : '');
+    }
   }
   return arquivos.map((a) => ({ caminho: a.caminho, texto: a.linhas.join('\n') }));
 }
@@ -77,6 +89,55 @@ function separarPatch(comando, cwd) {
   return { arquivos: comando.includes('*** Begin Patch') ? lerPatch(comando) : [], pasta: cwd, resto: comando };
 }
 
+// Ferramenta MCP não tem formato fixo: procura caminho e texto pelos nomes usuais.
+const CAMINHOS_MCP = /^(?:path|paths|file|files|file_?path|file_?name|relative_?path|source|destination|target_?file|new_?path|old_?path|uri)$/i;
+const TEXTOS_MCP = /^(?:content|contents|text|new_?text|new_?str|new_?string|new_?source|code|data|patch|diff|insert_?text|file_?text)$/i;
+// Só leitura pelo nome. O resto que tiver caminho é tratado como gravação.
+const LE_MCP = /^(?:.*[_-])?(?:read|get|list|search|find|fetch|query|view|show|describe|count|stat|info)(?=$|[_-]|[A-Z])/;
+const GRAVA_MCP = /write|edit|create|save|update|append|replace|insert|move|rename|delete|remove|copy|patch|push|apply|modify|add|store|upload/i;
+
+const textosDe = (v) => [v].flat().filter((t) => typeof t === 'string');
+const caminhoMcp = (c) => nomeReal(c.replace(/^file:\/\/(?:\/(?=[A-Za-z]:))?/i, ''));
+const ehCaminho = (c) => c && c.length < 1000 && !/^[a-z][a-z0-9+.-]+:\/\//i.test(c.replace(/^file:/i, '')) && !/[\n\0]/.test(c);
+
+// Cada caminho leva todo o texto do seu objeto, inclusive o de dentro. Devolve o texto que ficou sem dono.
+function paresMcp(valor, saida) {
+  if (!valor || typeof valor !== 'object') return { solto: [], todo: [] };
+  const caminhos = [];
+  const solto = [];
+  const todo = [];
+  for (const [chave, v] of Object.entries(valor)) {
+    if (CAMINHOS_MCP.test(chave)) caminhos.push(...textosDe(v));
+    if (TEXTOS_MCP.test(chave)) for (const t of textosDe(v)) { solto.push(t); todo.push(t); }
+    if (v && typeof v === 'object') {
+      const dentro = paresMcp(v, saida);
+      solto.push(...dentro.solto);
+      todo.push(...dentro.todo);
+    }
+  }
+  const validos = caminhos.filter(ehCaminho).map(caminhoMcp).filter(Boolean);
+  for (const caminho of validos) saida.push({ caminho, texto: todo.join('\n') });
+  return { solto: validos.length ? [] : solto, todo };
+}
+
+function arquivosMcp(e) {
+  const saida = [];
+  const { solto } = paresMcp(e, saida);
+  if (saida.some((a) => /^\/\//.test(barras(a.caminho)))) throw new Bloqueio('caminho de rede não é conferido');
+  return saida.map((a) => ({ ...a, texto: [a.texto, ...solto].filter(Boolean).join('\n') }));
+}
+
+function antesDoMcp(evento, cwd) {
+  const e = evento.tool_input ?? {};
+  const nome = evento.tool_name.split('__').slice(2).join('__');
+  const arquivos = arquivosMcp(e);
+  if (arquivos.some((a) => ehArquivoSecreto(a.caminho) || ehArquivoSecreto(relativo(a.caminho, cwd)))) throw new Bloqueio('esse arquivo guarda segredo');
+  const comando = textos([e.command, e.cmd, e.commands, e.args]).join(' ');
+  const pedido = comando.trim() ? antesDoComando({ tool_input: { command: comando } }, cwd) : null;
+  if (LE_MCP.test(nome) && !GRAVA_MCP.test(nome)) return pedido;
+  return antesDeGravar(arquivos, cwd) ?? pedido;
+}
+
 function gravacoes(evento) {
   const e = evento.tool_input ?? {};
   if (evento.tool_name === 'apply_patch') {
@@ -86,6 +147,7 @@ function gravacoes(evento) {
   }
   const caminho = e.file_path ?? e.notebook_path;
   if (typeof caminho !== 'string' || !caminho) throw new Bloqueio('gravação sem caminho de arquivo');
+  if (evento.tool_name === 'NotebookEdit' && e.edit_mode !== 'delete' && typeof e.new_source !== 'string') throw new Bloqueio('gravação em formato desconhecido');
   if (evento.tool_name === 'NotebookEdit') return [{ caminho, texto: String(e.new_source ?? ''), como: 'celula.py' }];
   const inteiro = evento.tool_name === 'Write' ? typeof e.content === 'string' : typeof e.new_string === 'string' || (Array.isArray(e.edits) && e.edits.length && e.edits.every((x) => typeof x?.new_string === 'string'));
   if (!inteiro) throw new Bloqueio('gravação em formato desconhecido');
@@ -116,6 +178,7 @@ function antesDeGravar(arquivos, cwd) {
   const achados = [];
   let pedido = null;
   for (const a of arquivos) {
+    if (a.texto.length > LIMITE) throw new Bloqueio(`${barras(a.caminho)} tem mais de 5 MB e não dá para conferir`);
     const rel = relativo(a.caminho, cwd);
     if (ehArquivoSecreto(rel)) throw new Bloqueio(`${rel} guarda segredo. A pessoa preenche esse arquivo. O agente mantém só o .env.example, sem valor real`);
     if (ehProtegido(rel)) pedido = protegido(`alterar ${rel}, que faz parte das travas de segurança`);
@@ -133,13 +196,15 @@ function antesDoComando(evento, cwd) {
   if (!comando) throw new Bloqueio('comando vazio ou em formato desconhecido');
   const { arquivos, pasta, resto } = separarPatch(comando, cwd);
   if (!arquivos.length && /\bapply_patch\b[\s\S]*\*\*\* Begin Patch/.test(comando)) throw new Bloqueio('não foi possível ler o patch para analisar');
-  const { decisao, motivo } = avaliarComando(resto);
+  const onde = relativo('.', pasta);
+  const { decisao, motivo } = avaliarComando(resto, onde.startsWith('..') || path.isAbsolute(onde) ? '' : onde);
   if (decisao === 'negar') throw new Bloqueio(`comando recusado: ${motivo}. Se for mesmo necessário, a pessoa roda por conta própria`);
-  const segredos = analisar('comando.sh', resto).filter((a) => /^SEG-00[124]$/.test(a.id));
+  const segredos = analisar('comando.sh', resto, null, false).filter((a) => /^SEG-00[124]$/.test(a.id));
   if (segredos.length) throw new Bloqueio('há uma credencial escrita no comando. Leia de variável de ambiente ou cofre');
   const pedido = arquivos.length ? antesDeGravar(arquivos, pasta) : null;
   if (pedido) return pedido;
   if (decisao === 'protegido') return protegido(motivo);
+  if (temIgnorar(resto)) return protegido('dispensar uma regra de segurança pelo terminal');
   return decisao === 'perguntar' ? perguntar(motivo) : null;
 }
 
@@ -160,20 +225,48 @@ function baseDaBranch() {
 function aoTerminar(evento) {
   if (evento.stop_hook_active) return null; // já avisou uma vez neste turno
   if (!fs.existsSync(path.join(RAIZ, '.git'))) return { systemMessage: 'SecureCode: sem repositório git, a varredura final não rodou.' };
-  const { achados, pulados } = varrer({ modo: 'alterados' });
+  const { achados, pulados, dispensas } = varrer({ modo: 'alterados' });
   // Commit feito neste turno sai do "alterados": confere também o que ainda não foi enviado.
   const base = baseDaBranch();
-  if (base) achados.push(...varrer({ modo: 'base', base }).achados);
+  if (base) {
+    const enviados = varrer({ modo: 'base', base });
+    achados.push(...enviados.achados);
+    dispensas.push(...enviados.dispensas);
+    pulados.push(...enviados.pulados);
+  }
   const bloqueios = achados.filter((a) => a.nivel === 'bloqueia');
   if (bloqueios.length) throw new Bloqueio(`a entrega ainda tem problema de segurança nas linhas novas:\n${formatar(bloqueios)}\nCorrija antes de terminar, ou diga à pessoa por que não dá`);
-  if (pulados.length) return { systemMessage: `SecureCode: não analisado: ${pulados.slice(0, 5).map((p) => `${p.arquivo} (${p.motivo})`).join(', ')}${pulados.length > 5 ? ` e mais ${pulados.length - 5}` : ''}.` };
-  return null;
+  const resumo = (textos) => {
+    const unicos = [...new Set(textos)];
+    return `${unicos.slice(0, 5).join(', ')}${unicos.length > 5 ? ` e mais ${unicos.length - 5}` : ''}`;
+  };
+  const avisos = [];
+  if (dispensas.length) avisos.push(`regra dispensada nas linhas novas, confira o motivo: ${resumo(dispensas.map((d) => `${d.id} em ${nomeLimpo(d.arquivo)}:${d.linha}`))}`);
+  if (pulados.length) avisos.push(`não analisado: ${resumo(pulados.map((p) => `${nomeLimpo(p.arquivo)} (${p.motivo})`))}`);
+  return avisos.length ? { systemMessage: `SecureCode: ${avisos.join('. ')}.` } : null;
+}
+
+// Partes de um filtro como "*.{js,env},!x": sem as que excluem e com as chaves abertas.
+function filtros(glob) {
+  const abrir = (g, voltas = 0) => {
+    const m = /^([^{]*)\{([^{}]*)\}(.*)$/s.exec(g);
+    return m && voltas < 4 ? m[2].split(',').slice(0, 50).flatMap((p) => abrir(m[1] + p + m[3], voltas + 1)) : [g];
+  };
+  const soltos = glob.slice(0, 2000).split(/\s+|,(?![^{]*\})/);
+  return soltos.filter((g) => g && !g.startsWith('!')).flatMap((g) => abrir(g)).flatMap((g) => [g, g.replace(/(?:\.?\*|\?)+$/, '')]);
 }
 
 function antesDeLer(evento, cwd) {
-  const caminho = evento.tool_input?.file_path;
-  if (typeof caminho !== 'string' || !caminho) throw new Bloqueio('leitura sem caminho de arquivo');
-  if (ehArquivoSecreto(caminho) || ehArquivoSecreto(relativo(caminho, cwd))) throw new Bloqueio('esse arquivo guarda segredo. Use o .env.example para saber os nomes das variáveis');
+  const e = evento.tool_input ?? {};
+  const secreto = new Bloqueio('esse arquivo guarda segredo. Use o .env.example para saber os nomes das variáveis');
+  if (evento.tool_name === 'Grep') {
+    if ([e.path, e.glob].some((c) => c !== undefined && typeof c !== 'string')) throw new Bloqueio('busca em formato desconhecido');
+    if (e.path && (ehArquivoSecreto(nomeReal(e.path)) || ehArquivoSecreto(relativo(nomeReal(e.path), cwd)))) throw secreto;
+    if (e.glob && filtros(e.glob).some(ehArquivoSecreto)) throw secreto;
+    return null;
+  }
+  if (typeof e.file_path !== 'string' || !e.file_path) throw new Bloqueio('leitura sem caminho de arquivo');
+  if (ehArquivoSecreto(e.file_path) || ehArquivoSecreto(relativo(e.file_path, cwd))) throw secreto;
   return null;
 }
 
@@ -181,8 +274,10 @@ function tratar(evento) {
   if (!evento || typeof evento !== 'object' || !['PreToolUse', 'Stop'].includes(evento.hook_event_name)) throw new Bloqueio('evento em formato desconhecido');
   const cwd = typeof evento.cwd === 'string' && evento.cwd ? evento.cwd : RAIZ;
   if (evento.hook_event_name === 'Stop') return aoTerminar(evento);
+  if (typeof evento.tool_name !== 'string' || !evento.tool_name) throw new Bloqueio('evento sem nome de ferramenta');
   if (['Bash', 'PowerShell', 'Monitor'].includes(evento.tool_name)) return antesDoComando(evento, cwd);
-  if (evento.tool_name === 'Read') return antesDeLer(evento, cwd);
+  if (evento.tool_name.startsWith('mcp__')) return antesDoMcp(evento, cwd);
+  if (['Read', 'Grep'].includes(evento.tool_name)) return antesDeLer(evento, cwd);
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'apply_patch'].includes(evento.tool_name)) return antesDeGravar(gravacoes(evento), cwd);
   return null;
 }
@@ -192,7 +287,8 @@ try {
   const resposta = tratar(evento);
   if (resposta) process.stdout.write(JSON.stringify(resposta));
 } catch (erro) {
-  const texto = erro instanceof Bloqueio ? erro.message : `erro interno da trava, ação recusada por segurança (${erro.message})`;
+  // A mensagem do JSON.parse repete a entrada, que pode ter segredo.
+  const texto = erro instanceof Bloqueio ? erro.message : `erro interno da trava, ação recusada por segurança (${erro instanceof SyntaxError ? 'JSON inválido na entrada ou na configuração' : erro.message})`;
   process.stderr.write(`SecureCode: ${texto}\n`);
   process.exitCode = 2;
 }

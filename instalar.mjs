@@ -13,6 +13,9 @@ const INICIO = '<!-- securecode:inicio (bloco gerado, não edite) -->';
 const FIM = '<!-- securecode:fim -->';
 const MARCA = '.securecode/guard/hook.mjs';
 
+// Caminhos que versões anteriores instalaram e esta não instala mais. Só estes, além dos atuais, podem ser apagados.
+const ANTIGOS = [];
+
 const hash = (t) => createHash('sha256').update(t.replace(/\r\n/g, '\n')).digest('hex');
 const json = (o) => `${JSON.stringify(o, null, 2)}\n`;
 const lerKit = (p) => fs.readFileSync(path.join(KIT, p), 'utf8').replace(/\r\n/g, '\n');
@@ -101,7 +104,10 @@ function porBloco(texto, bloco, relativo) {
   return `${bom}${INICIO}\n${bloco.trim()}\n${FIM}\n${resto ? `\n${resto}` : ''}`;
 }
 
-const ehNosso = (h) => [h?.command, ...(Array.isArray(h?.args) ? h.args : [])].some((x) => typeof x === 'string' && x.includes(MARCA));
+// Só a forma exata que o kit grava. Um comando da pessoa que também chama o hook fica como está.
+const ehNosso = (h) => typeof h?.command === 'string' && (Array.isArray(h.args)
+  ? /(?:^|[\\/])node(?:\.exe)?$/i.test(h.command) && h.args.length === 2 && String(h.args[0]).endsWith(`/${MARCA}`) && ['claude', 'codex'].includes(h.args[1])
+  : /^node -e "try\{const r=require\('child_process'\)[^\n]*\}" codex$/.test(h.command) && h.command.includes(MARCA));
 
 function tirarHooks(config, relativo, manterVazio = false) {
   if (config.hooks === undefined) return;
@@ -116,14 +122,21 @@ function tirarHooks(config, relativo, manterVazio = false) {
   if (!manterVazio && !Object.keys(config.hooks).length) delete config.hooks;
 }
 
+function conferirPermissoes(config, relativo) {
+  const p = config.permissions;
+  if (p === undefined) return;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Parar(`"permissions" em ${relativo} tem formato inesperado`);
+  for (const tipo of ['allow', 'ask', 'deny']) if (p[tipo] !== undefined && !Array.isArray(p[tipo])) throw new Parar(`"permissions.${tipo}" em ${relativo} tem formato inesperado`);
+}
+
 function mesclar(config, nosso, relativo) {
   tirarHooks(config, relativo, true); // mantém a ordem das chaves, para repetir sem mudar o arquivo
   config.hooks ??= {};
   for (const [evento, grupos] of Object.entries(nosso.hooks)) config.hooks[evento] = [...(config.hooks[evento] ?? []), ...grupos];
+  conferirPermissoes(config, relativo);
   for (const [tipo, regras] of Object.entries(nosso.permissions ?? {})) {
     config.permissions ??= {};
     const atual = config.permissions[tipo] ?? [];
-    if (!Array.isArray(atual)) throw new Parar(`"permissions.${tipo}" em ${relativo} tem formato inesperado`);
     config.permissions[tipo] = [...new Set([...atual, ...regras])];
   }
   return config;
@@ -134,11 +147,10 @@ function lerManifesto(raiz) {
   const arquivos = m.arquivos ?? {};
   if (typeof arquivos !== 'object' || Array.isArray(arquivos)) throw new Parar(`${MANIFESTO} tem formato inesperado`);
   // O manifesto fica no projeto e pode ter sido adulterado: só vale para arquivo que é do kit.
-  // Se uma versão nova deixar de instalar algo fora de .securecode/, inclua o caminho antigo aqui.
   const doKit = arquivosDoKit(true);
   for (const destino of Object.keys(arquivos)) {
     caminhoSeguro(raiz, destino);
-    if (!doKit.has(destino) && !destino.startsWith('.securecode/')) throw new Parar(`${MANIFESTO} lista ${destino}, que não é do kit. Confira quem mudou o manifesto`);
+    if (!doKit.has(destino) && !ANTIGOS.includes(destino)) throw new Parar(`${MANIFESTO} lista ${destino}, que não é do kit. Confira quem mudou o manifesto`);
   }
   const permissoes = {};
   for (const [tipo, regras] of Object.entries(JSON.parse(lerKit('claude/settings.json')).permissions)) {
@@ -189,6 +201,7 @@ function planejarInstalacao(raiz, { comGit, forcar }) {
   const configClaude = lerJson(raiz, '.claude/settings.json');
   const nossoClaude = JSON.parse(lerKit('claude/settings.json'));
   // Guarda só as permissões que o kit acrescentou, para a remoção não tirar as da pessoa.
+  conferirPermissoes(configClaude, '.claude/settings.json');
   const permissoes = {};
   for (const [tipo, regras] of Object.entries(nossoClaude.permissions)) {
     const tinha = new Set(configClaude.permissions?.[tipo] ?? []);
@@ -200,8 +213,14 @@ function planejarInstalacao(raiz, { comGit, forcar }) {
 
   const ignore = ler(raiz, '.gitignore') ?? '';
   const linhas = ignore.split(/\r?\n/).map((l) => l.trim());
-  const faltam = ['.env', '.env.*', '!.env.example', '*.pem', '*.p12', '*.pfx', '*.p8', '*.jks', '*.keystore', 'key.properties'].filter((l) => !linhas.includes(l));
-  if (faltam.length) gravar.set('.gitignore', `${ignore}${ignore && !ignore.endsWith('\n') ? '\n' : ''}${ignore ? '\n' : ''}# SecureCode: segredo nunca vai para o git\n${faltam.join('\n')}\n`);
+  const nossas = ['.env', '.env.*', '!.env.example', '*.pem', '*.p12', '*.pfx', '*.p8', '*.jks', '*.keystore', 'key.properties'];
+  // No git vale a última regra: o bloco entra no começo, para as exceções da pessoa continuarem valendo.
+  if (nossas.some((l) => !linhas.includes(l))) {
+    // Uma regra da pessoa como ".env.*", mais abaixo, esconderia o exemplo que o kit manda versionar.
+    const desfazer = !linhas.includes('!.env.example') && linhas.some((l) => /^[^#!]*\.env/.test(l)) ? `${ignore.endsWith('\n') ? '' : '\n'}!.env.example\n` : '';
+    const bom = ignore.startsWith('\uFEFF') ? '\uFEFF' : '';
+    gravar.set('.gitignore', `${bom}# SecureCode: segredo nunca vai para o git\n${nossas.join('\n')}\n${ignore ? `\n${ignore.slice(bom.length)}` : ''}${desfazer}`);
+  }
 
   const arquivos = Object.fromEntries([...nossos].map(([d, c]) => [d, hash(c)]));
   por(MANIFESTO, json({ versao: 1, arquivos, permissoes }));
@@ -234,7 +253,9 @@ function planejarRemocao(raiz) {
   for (const nome of ['.claude/settings.json', '.codex/hooks.json']) {
     if (ler(raiz, nome) === null) continue;
     const config = lerJson(raiz, nome);
+    conferirPermissoes(config, nome);
     tirarHooks(config, nome);
+    if (JSON.stringify(config.hooks ?? {}).includes('.securecode/guard')) throw new Parar(`${nome} tem um hook seu que chama o SecureCode, e sem o kit ele falharia. Tire esse hook e rode de novo`);
     if (nome.startsWith('.claude') && config.permissions) {
       for (const [tipo, regras] of Object.entries(anterior.permissoes)) {
         if (!Array.isArray(config.permissions[tipo])) continue;
@@ -304,6 +325,17 @@ function hooksDaPessoa(raiz) {
   return fs.existsSync(pasta) ? fs.readdirSync(pasta).filter((n) => !n.endsWith('.sample')) : [];
 }
 
+// Outro hook do git que chama o kit pararia todo commit depois da remoção.
+function quemChamaOKit(raiz, temGit) {
+  const candidatos = ['.pre-commit-config.yaml', 'lefthook.yml', 'package.json'].map((n) => path.join(raiz, n));
+  const pastas = [path.join(raiz, '.husky')];
+  if (temGit) pastas.push(path.resolve(raiz, execFileSync('git', ['rev-parse', '--git-path', 'hooks'], { cwd: raiz, encoding: 'utf8' }).trim()));
+  for (const p of pastas) if (path.basename(p) !== '.githooks' && fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) candidatos.push(...fs.readdirSync(p).map((n) => path.join(p, n)));
+  return [...new Set(candidatos)].filter((c) => fs.statSync(c, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(c, 'utf8').includes('.securecode/guard')).map((c) => path.relative(raiz, c).replace(/\\/g, '/'));
+}
+
+const hooksDesligados = (raiz) => ['.claude/settings.json', '.claude/settings.local.json'].filter((a) => lerJson(raiz, a).disableAllHooks === true);
+
 function dentroDeOutroGit(raiz) {
   try {
     return execFileSync('git', ['rev-parse', '--show-prefix'], { cwd: raiz, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== '';
@@ -339,6 +371,12 @@ function principal(args) {
     if (meus.length) throw new Parar(`o projeto já tem hooks em .git/hooks (${meus.join(', ')}) e --git-hooks os desligaria. Instale sem essa opção e chame "node .securecode/guard/varrer.mjs --preparados" no seu pre-commit`);
   }
 
+  if (remover) {
+    const chamam = quemChamaOKit(raiz, temGit);
+    if (chamam.length) throw new Parar(`${chamam.join(', ')} ainda chama o SecureCode, e sem o kit todo commit falharia. Tire essa chamada e rode de novo`);
+  }
+  const desligados = remover ? [] : hooksDesligados(raiz);
+
   const plano = remover ? planejarRemocao(raiz) : planejarInstalacao(raiz, { comGit, forcar: opcoes.has('--forcar') });
   if (!remover && plano.conflitos.length) {
     console.error(`Nada foi gravado. Estes arquivos já existem com outro conteúdo:\n${plano.conflitos.map((c) => `  ${c}`).join('\n')}\nConfira cada um. Para trocar pela versão do kit, use --forcar.`);
@@ -354,6 +392,7 @@ function principal(args) {
     if (comGit) execFileSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], { cwd: raiz });
     if (remover && atual === '.githooks' && !fs.existsSync(path.join(raiz, '.githooks'))) execFileSync('git', ['config', '--local', '--unset', 'core.hooksPath'], { cwd: raiz });
   }
+  if (desligados.length) console.log(`ATENÇÃO: ${desligados.join(' e ')} tem "disableAllHooks": true. As travas do Claude Code NÃO vão rodar enquanto isso estiver ligado.`);
   if (!plano.gravar.size && !plano.apagar.length) console.log('Já estava em dia.');
   if (!remover && !simular) {
     console.log('\nFalta você fazer:');

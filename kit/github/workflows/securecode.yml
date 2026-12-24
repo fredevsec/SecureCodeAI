@@ -30,12 +30,19 @@ jobs:
         with:
           node-version: 24
       - name: Linhas novas do PR
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: node .securecode/guard/varrer.mjs --base "$BASE"
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        # Vale o kit da branch de destino: o PR não pode afrouxar a própria conferência.
+        run: |
+          if git cat-file -e "$BASE:.securecode/guard/varrer.mjs" 2>/dev/null; then
+            git diff --quiet "$BASE" HEAD -- .securecode || echo "::notice::Este PR altera .securecode/. A mudança só vale depois do merge."
+            rm -rf .securecode
+            git checkout "$BASE" -- .securecode
+          fi
+          node .securecode/guard/varrer.mjs --base "$BASE"
       - name: Repositório inteiro
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
         run: node .securecode/guard/varrer.mjs --tudo
 
   segredos:

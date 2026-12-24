@@ -36,7 +36,7 @@ test('preserva o que a pessoa já tinha, e remover devolve tudo', (t) => {
   assert.equal(instalar(p).status, 0);
   assert.equal(instalar(p, '--remover').status, 0);
   const depois = retrato(p);
-  assert.match(depois['.gitignore'], /^node_modules\n/);
+  assert.match(depois['.gitignore'], /\nnode_modules\n$/);
   delete depois['.gitignore'];
   delete antes['.gitignore'];
   assert.deepEqual(depois, antes);
@@ -205,14 +205,85 @@ test('manifesto adulterado não apaga arquivo do projeto nem do git', (t) => {
   }
 });
 
-test('arquivo antigo do kit dentro de .securecode é apagado na atualização', (t) => {
+test('manifesto adulterado não apaga arquivo da pessoa em .securecode', (t) => {
   const p = projeto(t);
-  por(p, '.securecode/regras/velha.md', 'x');
+  por(p, '.securecode/minhas-notas.md', 'x');
   const m = JSON.parse(ler(p, '.securecode/manifesto.json'));
-  m.arquivos['.securecode/regras/velha.md'] = createHash('sha256').update('x').digest('hex');
+  m.arquivos['.securecode/minhas-notas.md'] = createHash('sha256').update('x').digest('hex');
   por(p, '.securecode/manifesto.json', JSON.stringify(m));
+  for (const op of [[], ['--remover']]) assert.equal(instalar(p, ...op).status, 1);
+  assert.ok(existe(p, '.securecode/minhas-notas.md'));
+});
+
+test('.gitignore: exceção da pessoa continua valendo', (t) => {
+  const p = pasta(t);
+  git(p, 'init', '-q');
+  por(p, '.gitignore', '.env\n!.env.example\n!certs/publica.pem\n');
+  por(p, '.env.example', 'A=\n');
+  por(p, 'certs/publica.pem', 'x');
+  por(p, 'chave.pem', 'x');
   assert.equal(instalar(p).status, 0);
-  assert.ok(!existe(p, '.securecode/regras/velha.md'));
+  const vistos = git(p, 'status', '--porcelain', '-uall');
+  assert.match(vistos, /\.env\.example/);
+  assert.match(vistos, /certs\/publica\.pem/);
+  assert.doesNotMatch(vistos, /chave\.pem/);
+  assert.match(instalar(p).stdout, /Já estava em dia/);
+});
+
+test('.gitignore: regra antiga da pessoa não esconde o .env.example', (t) => {
+  const p = pasta(t);
+  git(p, 'init', '-q');
+  por(p, '.gitignore', '.env\n.env.*');
+  por(p, '.env.example', 'A=\n');
+  por(p, '.env.local', 'A=1\n');
+  assert.equal(instalar(p).status, 0);
+  const vistos = git(p, 'status', '--porcelain', '-uall');
+  assert.match(vistos, /\.env\.example/);
+  assert.doesNotMatch(vistos, /\.env\.local/);
+  assert.match(instalar(p).stdout, /Já estava em dia/);
+});
+
+test('hook do kit com caminho completo do node não duplica, e hook da pessoa impede remover', (t) => {
+  const p = projeto(t);
+  const s = JSON.parse(ler(p, '.claude/settings.json'));
+  s.hooks.PreToolUse[0].hooks[0].command = 'C:\\Program Files\\nodejs\\node.exe';
+  por(p, '.claude/settings.json', JSON.stringify(s));
+  assert.equal(instalar(p).status, 0);
+  const novo = JSON.parse(ler(p, '.claude/settings.json'));
+  assert.equal(novo.hooks.PreToolUse.length, 1);
+  novo.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: './a.sh && node .securecode/guard/hook.mjs claude' }] });
+  por(p, '.claude/settings.json', JSON.stringify(novo));
+  assert.match(instalar(p, '--remover').stderr, /hook seu/);
+  assert.ok(existe(p, '.securecode/guard/hook.mjs'));
+});
+
+test('mescla: mantém hook da pessoa, recusa formato estranho e avisa de hooks desligados', (t) => {
+  const p = pasta(t);
+  const meu = './auditar.sh && node .securecode/guard/hook.mjs claude';
+  por(p, '.claude/settings.json', JSON.stringify({ disableAllHooks: true, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: meu }] }] } }));
+  const r = instalar(p);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /NÃO vão rodar/);
+  assert.ok(ler(p, '.claude/settings.json').includes('./auditar.sh'));
+  assert.equal(JSON.parse(ler(p, '.claude/settings.json')).hooks.PreToolUse.length, 2);
+  for (const permissions of [[], 'x', { deny: 5 }, null]) {
+    const q = pasta(t);
+    por(q, '.claude/settings.json', JSON.stringify({ permissions }));
+    const e = instalar(q);
+    assert.equal(e.status, 1);
+    assert.match(e.stderr, /Nada foi gravado/);
+    assert.ok(!existe(q, 'AGENTS.md'));
+  }
+});
+
+test('remover para se outro hook do git ainda chama o kit', (t) => {
+  const p = projeto(t);
+  git(p, 'config', 'core.hooksPath', '.husky');
+  por(p, '.husky/pre-commit', 'node .securecode/guard/varrer.mjs --preparados\n');
+  assert.match(instalar(p, '--remover').stderr, /\.husky\/pre-commit/);
+  assert.ok(existe(p, '.securecode/guard/varrer.mjs'));
+  por(p, '.husky/pre-commit', 'npm test\n');
+  assert.equal(instalar(p, '--remover').status, 0);
 });
 
 test('remover: recusa combinação errada e hook editado que ainda chama o kit', (t) => {
