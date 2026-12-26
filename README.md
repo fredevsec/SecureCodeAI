@@ -67,13 +67,13 @@ A conferência no commit vale só no clone em que você rodou `--git-hooks`. Em 
 |---|---|---|
 | Requisitos | Governança e Design | `AGENTS.md`, skill `desenvolvimento-seguro`, consulta ao ASVS |
 | Ameaças | Design | skill `modelar-ameacas`, `.securecode/modelos/` |
-| Design | Design | `.securecode/regras/` |
+| Design | Design | `.securecode/regras/` e `.securecode/guias/` |
 | Implementação | Implementação | regras por área e travas |
 | Verificação | Verificação | varredura, fluxo de dados, testes de abuso, skills `revisar-seguranca` e `verificar-asvs`, CI |
 | Liberação | Implementação | confirmação de push, PR e deploy |
 | Operação | Operações | `entrega.md`, varredura semanal |
 
-Regras por área: web, API, autenticação, dados e LGPD, mobile (Android, iOS, React Native e Flutter), entrega e IA.
+Regras por área: código correto, web, API, autenticação, dados e LGPD, mobile (Android, iOS, React Native e Flutter), entrega e IA.
 
 ## Uso no dia a dia
 
@@ -88,6 +88,48 @@ node .securecode/guard/varrer.mjs --alterados
 Outros modos: `--tudo`, `--preparados`, `--base main` e `--json`.
 
 **Alarme falso:** ponha na linha, ou na anterior, `securecode-ignorar REG-000: motivo`, com motivo de 10 letras ou mais. O agente precisa da sua confirmação para fazer isso no Claude, e no Codex só você faz. Para uma pasta de código de terceiros, use `ignorar` em `.securecode/config.json`, com barra no fim: `"vendor/"`. Pasta ignorada não esconde arquivo de segredo: para isso, liste o caminho exato. A saída sempre mostra o que foi ignorado e dispensado.
+
+### Guias por tecnologia
+
+Em `.securecode/guias/` há um guia curto por tecnologia, tirado da documentação e dos avisos oficiais: o que fazer, o que não fazer, um exemplo, o que muda entre versões e o link do manual. O agente lê só o da tecnologia em que vai mexer.
+
+| Área | Guias |
+|---|---|
+| Linguagens | TypeScript, Node.js, Python, Rust |
+| Telas | Next.js, React, React Native, Expo |
+| APIs | NestJS, FastAPI, Axum, Medusa |
+| Dados e filas | PostgreSQL, Prisma, Redis, RabbitMQ |
+| Blockchain | ethers, bitcoinjs-lib e liquidjs-lib, Solana, TronWeb |
+| Infraestrutura | Docker, Kubernetes, Argo CD, Fluent Bit, Elasticsearch |
+
+### Versões sem falha conhecida (Snyk e OSV)
+
+```powershell
+node .securecode/guard/versoes.mjs
+```
+
+Lê as dependências diretas do projeto (npm, pnpm, yarn, pip, uv, poetry, pdm, Pipenv e cargo), consulta o Snyk e a OSV e mostra o comando com a versão exata: a mais nova da mesma linha e a mais nova de todas, sem falha conhecida. Antes de incluir um pacote: `versoes.mjs npm:nome`, `pypi:nome` ou `cargo:nome`. Dependência sem versão fixa também bloqueia, porque não dá para conferir. O que não foi consultado aparece na saída, e o que o programa não entendeu faz a saída ser 2, nunca aprovada. Não altera nada: quem aplica é o agente ou você, e os testes do projeto confirmam a compatibilidade.
+
+| Snyk por | Precisa de | Cobre |
+|---|---|---|
+| API | Plano Enterprise. `SNYK_TOKEN` e `SNYK_ORG_ID` no ambiente, e `SNYK_REGIAO` (`us`, `us2`, `eu` ou `au`) se não for `us` | npm, PyPI e crates.io |
+| Programa `snyk` | `snyk auth` feito por você. Serve no plano gratuito e gasta a cota dele | só npm, até 40 consultas por vez |
+
+Sem nenhum dos dois, vale a OSV, e a saída avisa. No GitHub, crie os segredos `SNYK_TOKEN` e `SNYK_ORG_ID`: o trabalho roda na branch principal e toda semana, nunca no PR, para o token não ficar ao alcance de código não aprovado.
+
+Saem do computador só nome e versão de pacote público. Pacote de registro privado é pulado quando o projeto mostra isso na configuração do gerenciador, no manifesto ou no arquivo de trava. Para garantir, liste o escopo em `.securecode/config.json`: `"pacotesPrivados": ["@empresa/"]`.
+
+### Código correto e SonarQube
+
+A regra `codigo-correto.md` cobre o que causa defeito e esconde falha: erro engolido, promessa sem `await`, recurso aberto, condição sempre verdadeira, código copiado, função complexa demais e teste que não confere nada. O agente a segue ao escrever e na revisão.
+
+O [SonarQube](https://docs.sonarsource.com/sonarqube-community-build/feature-comparison-table) é um complemento opcional para as pessoas do time. O kit não o instala nem liga o agente a ele:
+
+- **Licença:** os analisadores da Community Build e do SonarQube for IDE usam a [SSAL](https://www.sonarsource.com/license/ssal/), que restringe IA de fora do produto lendo os dados dele. A Sonar declara [permitido](https://docs.sonarsource.com/sonarqube-mcp-server/about-the-mcp-server) o servidor MCP oficial, usado conforme a documentação, e o Claude Code é [aceito](https://docs.sonarsource.com/agent-centric-development-cycle/developer-tools/agent-plugins/claude-code). Para API ou arquivo exportado, confirme antes com a Sonar.
+- **Agente:** quem decide ligar o MCP é você. Ele dá ao agente acesso ao código e aos achados do SonarQube, e pode mudar a situação de um achado.
+- **Edição gratuita:** a Community Build analisa só a branch principal, sem PR, e não procura injeção. Isso continua com as travas e o Opengrep do kit.
+- **Token:** no CI, use o de [análise de projeto](https://docs.sonarsource.com/sonarqube-server/user-guide/managing-tokens), que só alcança aquele projeto, guardado como segredo. O de usuário tem todas as permissões de quem o criou.
+- **Nuvem:** no SonarQube Cloud o código vai para o serviço. Peça autorização ao dono do código antes.
 
 ### Requisitos do OWASP ASVS
 
@@ -122,6 +164,8 @@ Ele confere o repositório inteiro, também no PR. Sair com código 2 quer dizer
 - Se a varredura do fim do turno passar do tempo, o Claude Code segue sem ela.
 - O fluxo de dados acha caminhos que as regras conhecem. Swift, Dart, C# e Ruby ficam só com as outras camadas. Função de validação com nome próprio, e rota do Flask que mistura número e texto (`/<int:id>/<nome>`), podem gerar alarme falso, e conferência mal feita (`startsWith` ou lista consultada sem recusar) pode passar. Parâmetro de view do Django e de rota do Laravel, `?.let` do Kotlin e resposta escrita por função própria não são seguidos.
 - O Opengrep pula por padrão pasta de teste e de terceiro. O programa do kit lista o que não foi lido, mas arquivo Java com erro de sintaxe pode ser lido só em parte sem aviso.
+- Os guias valem para a data e as versões escritas no topo de cada um. Eles não se atualizam sozinhos e não substituem o verificador de dependências.
+- As bases de falha atrasam e divergem. Por isso `versoes.mjs` pede atualização também quando só há correção mais nova. Ele não confere dependência indireta nem Go, Java, .NET, PHP, Ruby, Swift e Dart (isso é do trabalho de dependências do CI), imagem Docker, Node.js, banco nem servidor.
 - O Semgrep do CI baixa as regras do registro dele a cada execução. O código não é enviado.
 
 ## Desenvolver o kit

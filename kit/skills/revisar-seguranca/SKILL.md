@@ -15,8 +15,9 @@ Quem revisa não é quem escreveu. No Claude Code, chame o agente `revisor-segur
    - **Sessão, token e segredo.**
    - **Negócio:** valor negativo, repetição, corrida entre duas chamadas, passo pulado.
    - **Vazamento:** campo a mais na resposta, erro, log.
+   - **Correção:** erro engolido, permissão sem `await`, `return` em `finally`, condição sempre verdadeira, regra de segurança copiada, teste que não confere nada (`.securecode/regras/codigo-correto.md`).
    - **Mobile:** armazenamento, link de abertura, WebView, componente exportado.
-   - **Entrega:** dependência nova, CI, contêiner.
+   - **Entrega:** dependência nova (`node .securecode/guard/versoes.mjs`), CI, contêiner.
 4. Achado só vale com caminho completo: quem ataca, por onde entra, o que consegue. Sem isso, marque como dúvida.
 5. Relate por gravidade: arquivo e linha, o ataque, o impacto, a correção, e o requisito do ASVS quando houver (`node .securecode/guard/asvs.mjs --buscar`). Se não achou nada, diga o que foi lido e o que ficou fora.
 6. Corrigiu? Escreva o teste que falhava antes e passa depois, e revise de novo só a correção.

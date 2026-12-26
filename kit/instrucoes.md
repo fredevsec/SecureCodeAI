@@ -16,6 +16,7 @@ Leia a regra da área antes de mexer nela:
 
 | Vai mexer em | Leia |
 |---|---|
+| Qualquer código | `.securecode/regras/codigo-correto.md` |
 | Tela web, HTML, formulário, cookie | `.securecode/regras/web.md` |
 | Rota, API, banco, upload, webhook | `.securecode/regras/api.md` |
 | Login, sessão, senha, token, papel | `.securecode/regras/autenticacao.md` |
@@ -23,6 +24,17 @@ Leia a regra da área antes de mexer nela:
 | App Android, iOS, React Native, Flutter | `.securecode/regras/mobile.md` |
 | Dependência, CI, contêiner, nuvem | `.securecode/regras/entrega.md` |
 | Modelo de IA, agente, prompt, MCP | `.securecode/regras/ia.md` |
+
+Leia também o guia da tecnologia, em `.securecode/guias/<nome>.md`, antes de escrever código nela:
+
+- **Linguagens:** `typescript`, `nodejs`, `python`, `rust`
+- **Telas:** `nextjs`, `react`, `react-native`, `expo`
+- **APIs:** `nestjs`, `fastapi`, `axum`, `medusa`
+- **Dados e filas:** `postgresql`, `prisma`, `redis`, `rabbitmq`
+- **Blockchain:** `ethers`, `bitcoin-liquid`, `solana`, `tron`
+- **Infraestrutura:** `docker`, `kubernetes`, `argocd`, `fluent-bit`, `elasticsearch`
+
+O guia envelhece. Versão mínima e falha conhecida: confira no aviso oficial que ele cita e na versão instalada no projeto. Tecnologia sem guia: procure o manual oficial de segurança dela antes de codar.
 
 ## Regras que valem sempre
 
@@ -33,13 +45,14 @@ Leia a regra da área antes de mexer nela:
 - Falhe fechado: no erro, recuse. Mostre mensagem neutra e registre o detalhe só no servidor.
 - Limite tudo que vem de fora: tamanho, quantidade, tempo e tentativas.
 - Use o que o framework já traz de segurança. Não invente cifra, login ou sessão.
-- Dependência nova só se for necessária, conhecida, mantida e com versão fixa. Confira se o nome existe no registro oficial antes de instalar.
+- Dependência nova só se for necessária, conhecida e mantida. Antes de incluir ou trocar versão, rode `node .securecode/guard/versoes.mjs npm:nome` (ou `pypi:`, `cargo:`), que consulta o Snyk e a OSV. Fixe a versão exata que ele indicar: a mais nova, ou a mais nova da mesma linha se a outra quebrar o projeto. Nunca escolha versão de memória.
+- Erro nunca é engolido, promessa nunca fica sem destino (`await`, `return` ou erro tratado) e recurso sempre fecha. Rode o analisador que o projeto já usa.
 - Dado de exemplo é sempre fictício.
 
 ## Antes de dizer que terminou
 
 1. Escreva teste do caso que passa **e** do caso de abuso que deve ser recusado (sem login, dono errado, entrada maliciosa, limite estourado).
-2. Rode os testes e `node .securecode/guard/varrer.mjs --alterados` (se já houve commit, também `--base <branch de destino>`). Informe o resultado real.
+2. Rode os testes e `node .securecode/guard/varrer.mjs --alterados` (se já houve commit, também `--base <branch de destino>`). Informe o resultado real. Mexeu em dependência ou abriu projeto novo: rode também `node .securecode/guard/versoes.mjs`, corrija o que bloquear e rode os testes depois de atualizar.
 3. Em mudança que toque login, permissão, dinheiro, dado pessoal, upload ou infraestrutura, faça a revisão com a skill `revisar-seguranca`. Se o Opengrep estiver instalado, rode também `node .securecode/guard/fluxo.mjs`.
 4. Feche com o quadro da skill `desenvolvimento-seguro`, dizendo o que ficou pendente. Nunca diga que o código está "sem vulnerabilidades". Diga o que foi verificado e o que não foi.
 

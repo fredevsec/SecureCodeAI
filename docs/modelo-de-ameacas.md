@@ -33,6 +33,10 @@
 | Risco | Tratamento |
 |---|---|
 | No Windows, um `node.exe` dentro do projeto pode ser chamado pelo agente ao iniciar o hook | O kit não controla essa busca. Abra só projeto em que confia |
+| Guia de tecnologia envelhece e indica versão que já tem falha | Data no topo, link do aviso oficial e ordem para conferir nele. O verificador de dependências do CI continua valendo |
+| Seguir "sempre a mais nova" instala pacote sequestrado | Versão com menos de 3 dias é sinalizada, versão retirada do registro bloqueia, comando com `--ignore-scripts`. Ataque descoberto depois de 3 dias ainda passa |
+| Consulta de versão revela pacote interno ou o token do Snyk | Lista fixa de endereços, sem redirecionamento, pacote privado pulado, token só do ambiente e só para o Snyk, fora do PR no CI. Escopo privado definido só no `.npmrc` do usuário não é visto: use `pacotesPrivados` |
+| SonarQube ligado ao agente vaza código ou token, ou fere a licença | O kit não instala nem liga. A regra pede autorização da pessoa e só o MCP oficial. É instrução, sem trava |
 | A regra de fluxo aceita uma conferência fraca como boa | Revisão. Exemplos falhos e seguros em `testes/fluxo/` |
 | Hook do Codex não roda sem aprovação da pessoa, e falha dele não bloqueia | README avisa, commit e CI cobrem |
 | Detecção por texto pode ser contornada | Semgrep no CI e revisão |

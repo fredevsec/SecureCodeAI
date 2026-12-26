@@ -15,6 +15,8 @@ Base: OWASP Top 10:2025 (A02, A03, A08), ASVS 5.0 (V13, V15) e SAMM (Build e Dep
 
 ## Dependência
 - Antes de incluir: precisa mesmo? O nome está certo e existe no registro oficial? Tem manutenção, uso real e licença aceita? Modelo de IA inventa nome de pacote, e alguém pode ter registrado esse nome.
+- Use a versão mais nova sem falha conhecida, ou a mais nova da mesma linha: `node .securecode/guard/versoes.mjs`. Bases de falha atrasam: linha com correção mais nova pede atualização mesmo sem falha listada. Mudou de linha? Leia o guia de migração e rode os testes.
+- Versão com menos de 3 dias só se corrige falha de segurança.
 - Versão fixa e arquivo de trava no repositório. No CI, instalação que respeita a trava: `npm ci`, `pip install --require-hashes`, `flutter pub get --enforce-lockfile`.
 - Script de instalação desligado quando der: `npm ci --ignore-scripts`.
 - Falha conhecida grave impede a entrega. Se não há correção, registre o risco, o dono e o prazo.

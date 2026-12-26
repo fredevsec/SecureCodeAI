@@ -27,6 +27,27 @@ export function chamadoDireto(url) {
   return Boolean(p && fs.existsSync(p) && fs.realpathSync.native(fileURLToPath(url)) === fs.realpathSync.native(p));
 }
 
+// O Windows procura o programa primeiro na pasta atual: um .exe dentro do projeto seria executado.
+export function acharPrograma(raiz, nomes, caminhos = process.env.PATH ?? process.env.Path ?? '') {
+  let real = fs.realpathSync.native(raiz);
+  // Com o kit em subpasta, o repositório inteiro conta como projeto.
+  for (let d = real; ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) { real = d; break; } if (path.dirname(d) === d) break; }
+  for (const pasta of caminhos.split(path.delimiter)) {
+    if (!path.isAbsolute(pasta)) continue;
+    for (const nome of nomes) {
+      const p = path.join(pasta, nome);
+      if (!fs.statSync(p, { throwIfNoEntry: false })?.isFile()) continue;
+      const alvo = fs.realpathSync.native(p);
+      const dentro = [alvo, fs.realpathSync.native(pasta)].some((c) => {
+        const r = path.relative(real, c);
+        return !r || (r.split(path.sep)[0] !== '..' && !path.isAbsolute(r));
+      });
+      if (!dentro) return alvo;
+    }
+  }
+  return null;
+}
+
 export const barras = (p) => String(p).replace(/\\/g, '/');
 
 export function ehArquivoSecreto(caminho) {
@@ -50,6 +71,9 @@ export function lerConfig(raiz = RAIZ) {
   const config = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
   if (!Array.isArray(config.ignorar) || config.ignorar.some((p) => typeof p !== 'string' || !p.trim() || p === '/' || p === '.')) {
     throw new Error('.securecode/config.json: "ignorar" precisa ser uma lista de pastas ou arquivos');
+  }
+  if (config.pacotesPrivados !== undefined && (!Array.isArray(config.pacotesPrivados) || config.pacotesPrivados.some((p) => typeof p !== 'string' || !p.trim()))) {
+    throw new Error('.securecode/config.json: "pacotesPrivados" precisa ser uma lista de nomes ou escopos');
   }
   return config;
 }

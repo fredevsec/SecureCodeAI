@@ -84,6 +84,26 @@ jobs:
           fi
           exit "$codigo"
 
+  # Fora do PR: o token do Snyk não fica ao alcance de código ainda não aprovado.
+  versoes:
+    name: Versões das dependências (Snyk e OSV)
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Conferir versões
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+          SNYK_ORG_ID: ${{ secrets.SNYK_ORG_ID }}
+          SNYK_REGIAO: ${{ vars.SNYK_REGIAO }}
+        run: node .securecode/guard/versoes.mjs
+
   fluxo:
     name: Fluxo de dados (Opengrep)
     runs-on: ubuntu-latest

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { RAIZ, barras, chamadoDireto, dispensada, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
+import { RAIZ, acharPrograma, barras, chamadoDireto, dispensada, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
 
 const REGRAS = '.securecode/opengrep';
 const ARQUIVOS = ['go.yml', 'java.yml', 'javascript.yml', 'kotlin.yml', 'php.yml', 'python.yml'];
@@ -27,23 +27,7 @@ const TIPOS = {
   'AUZ-001': ['Registro buscado pelo identificador da requisição, sem sinal de conferência do dono', 'Filtre também por quem está logado. Se a conferência fica em outro lugar, confirme que ela existe.', 'CWE-639, API1:2023, ASVS 8.2.2'],
 };
 
-// O Windows procura o programa primeiro na pasta atual: um opengrep.exe dentro do projeto seria executado.
-export function acharOpengrep(raiz, caminhos = process.env.PATH ?? process.env.Path ?? '') {
-  const real = fs.realpathSync.native(raiz);
-  const nome = process.platform === 'win32' ? 'opengrep.exe' : 'opengrep';
-  for (const pasta of caminhos.split(path.delimiter)) {
-    if (!path.isAbsolute(pasta)) continue;
-    const p = path.join(pasta, nome);
-    if (!fs.statSync(p, { throwIfNoEntry: false })?.isFile()) continue;
-    const alvo = fs.realpathSync.native(p);
-    const dentro = [alvo, fs.realpathSync.native(pasta)].some((c) => {
-      const r = path.relative(real, c);
-      return !r || (r.split(path.sep)[0] !== '..' && !path.isAbsolute(r));
-    });
-    if (!dentro) return alvo;
-  }
-  return null;
-}
+export const acharOpengrep = (raiz, caminhos) => acharPrograma(raiz, [process.platform === 'win32' ? 'opengrep.exe' : 'opengrep'], caminhos);
 
 // Regra a mais com o mesmo id substitui a verdadeira, e regra apagada some em silêncio.
 function conferirRegras(raiz) {
