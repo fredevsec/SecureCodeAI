@@ -62,6 +62,8 @@ const CASOS = [
   ['WEB-001', 'a.ts', 's.bypassSecurityTrustHtml(x)', 's.sanitize(x)'],
   ['WEB-001', 'a.html', '{{ nome | safe }}', '{{ nome }}'],
   ['WEB-001', 'v.blade.php', '{!! $nome !!}', '{{ $nome }}'],
+  ['WEB-001', 'v.blade.php', '<input value={!! $nome !!}>', '<input value="{{ $nome }}">'],
+  ['WEB-001', 'form.tsx', '<p aria-invalid={!!erro} dangerouslySetInnerHTML={{ __html: x }} />', '<input aria-invalid={!!erro} />'],
   ['WEB-002', 'a.js', 'fetch(req.query.url)', 'fetch(URL_FIXA)'],
   ['WEB-002', 'a.py', 'requests.get(request.args["u"])', 'requests.get(URL)'],
   ['WEB-002', 'a.php', "file_get_contents($_GET['u'])", "file_get_contents($fixo)"],

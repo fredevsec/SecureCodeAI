@@ -198,7 +198,8 @@ export const REGRAS = [
       { ext: JS, re: /\.insertAdjacentHTML\(|\bdocument\.write(?:ln)?\(/, exceto: /DOMPurify\.sanitize\(/ },
       { ext: JS, re: /\bdangerouslySetInnerHTML\b|\bv-html\s*=|\{@html\b|\bset:html\s*=/, exceto: /DOMPurify\.sanitize\(/, janela: 3 },
       { ext: JS, re: /\bbypassSecurityTrust(?:Html|Script|Url|ResourceUrl|Style)\(/ },
-      { ext: MODELOS, re: /\{\{[^}\n]{0,200}\|\s*(?:safe|raw)\b|\{!!|\bth:utext\s*=|\{%-?\s*autoescape\s+(?:off|false)/ },
+      { ext: MODELOS, re: /\{\{[^}\n]{0,200}\|\s*(?:safe|raw)\b|\bth:utext\s*=|\{%-?\s*autoescape\s+(?:off|false)/ },
+      { ext: PHP, re: /\{!!/ }, // Blade. Em JSX, {!!erro} só vira verdadeiro ou falso
     ],
   },
   {

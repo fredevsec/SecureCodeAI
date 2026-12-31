@@ -1,4 +1,4 @@
-// Lê as dependências diretas do projeto e as versões das travas. Não usa a rede.
+// Lê as dependências diretas do projeto, as versões das travas e os pacotes indiretos que elas trazem. Não usa a rede.
 // O que não vai ser consultado aparece em `fora`, e o que não foi entendido, em `ilegiveis`. Nada some calado.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -105,21 +105,69 @@ function lerYarn(texto) {
   const mapa = new Map();
   let e = null;
   for (const l of texto.split(/\r?\n/)) {
+    if (l === ':' && e) continue; // chave longa do berry: "? descritores" em uma linha e ":" na outra
+    if (l.startsWith('? ')) { e = {}; for (const d of semAspas(l.slice(2)).split(',')) mapa.set(semAspas(d), e); continue; }
     if (/^[^\s#]/.test(l) && l.endsWith(':')) { e = {}; for (const d of l.slice(0, -1).split(',')) mapa.set(semAspas(d), e); continue; }
     const m = e && /^ {2}"?(version|resolved|resolution)"?:? (.+)$/.exec(l);
     if (!m) continue;
     const v = semAspas(m[2]);
-    if (m[1] === 'version') e.versao = v;
-    else if (m[1] === 'resolved') e.interno ||= !oficialNpm(v);
-    else e.interno ||= !/@npm:/.test(v) || (v.includes('__archiveUrl') && !oficialNpm(decodeURIComponent(v.split('__archiveUrl=')[1] ?? '')));
+    if (m[1] === 'version') { e.versao = v; continue; }
+    // O nome vem do endereço ou da resolução: o descritor pode ser um apelido.
+    e.nome = (m[1] === 'resolved' ? /^https?:\/\/[^/]+\/((?:@[^/%]+(?:\/|%2f))?[^/@]+)\/-\//i.exec(v)?.[1].replace(/%2f/i, '/') : /^((?:@[^/@]+\/)?[^@]+)@/.exec(v)?.[1]) ?? e.nome;
+    if (m[1] === 'resolved') { e.provada = true; e.interno ||= !oficialNpm(v); } else e.interno ||= !/@npm:/.test(v) || (v.includes('__archiveUrl') && !oficialNpm(decodeURIComponent(v.split('__archiveUrl=')[1] ?? '')));
   }
   return mapa;
 }
 
-// pnpm-lock.yaml (5, 6 e 9): pasta -> nome -> versão, e os pacotes vindos de outro endereço
+// pnpm-lock.yaml: pasta -> nome -> versão, e os pacotes vindos de outro endereço.
+// O arquivo pode ter vários documentos: YAML (5, 6 e 9) ou JSON com vírgula sobrando (13). Formato desconhecido é erro.
 function lerPnpm(texto) {
-  const pastas = new Map(), externos = new Set(), faixas = new Map();
-  let trocas = false;
+  const r = { pastas: new Map(), externos: new Set(), faixas: new Map(), pacotes: new Set(), trocas: false };
+  const documentos = texto.replace(/^\ufeff/, '').split(/^---[ \t]*\r?$/m).filter((d) => d.trim());
+  if (!documentos.length) throw new Error('trava vazia');
+  for (const d of documentos) {
+    if (d.trimStart().startsWith('{')) pnpmJson(d, r);
+    else if (/^lockfileVersion: ['"]?(?:5|6|9)(?:\.\d+)?['"]?[ \t]*\r?$/m.test(d)) pnpmYaml(d, r);
+    else throw new Error('formato de trava desconhecido');
+  }
+  return { ...r, faixas: r.trocas ? new Map() : r.faixas };
+}
+// Tira a vírgula sobrando sem mexer no que está entre aspas. Uma passada só, para texto hostil não travar.
+function semVirgulaSobrando(t) {
+  const partes = [];
+  let i = 0, inicio = 0;
+  while (i < t.length) {
+    if (t[i] === '"') {
+      for (i++; t[i] !== '"'; i++) { if (i >= t.length) throw new Error('aspas sem fechar'); if (t[i] === '\\') i++; }
+      i++;
+    } else if (t[i] === ',') {
+      let k = i + 1;
+      while (/\s/.test(t[k] ?? '')) k++;
+      if (t[k] === '}' || t[k] === ']') { partes.push(t.slice(inicio, i)); inicio = i + 1; }
+      i = k;
+    } else i++;
+  }
+  return partes.join('') + t.slice(inicio);
+}
+function pnpmJson(texto, r) {
+  const j = JSON.parse(semVirgulaSobrando(texto));
+  if (!/^13(?:\.|$)/.test(j.lockfileVersion) || !j.projects || typeof j.projects !== 'object') throw new Error('formato de trava desconhecido');
+  r.trocas ||= Object.keys(objeto(objeto(j.settings).overrides)).length > 0 || Object.keys(objeto(j.overrides)).length > 0;
+  for (const [pasta, p] of Object.entries(j.projects)) for (const g of ['dependencies', 'devDependencies', 'optionalDependencies']) for (const [nome, d] of Object.entries(objeto(objeto(p)[g]))) {
+    const versao = typeof d === 'string' ? d : d?.version; // pedido exato vem como texto
+    if (typeof versao !== 'string') throw new Error('formato de trava desconhecido');
+    if (!r.pastas.has(pasta)) r.pastas.set(pasta, new Map());
+    r.pastas.get(pasta).set(nome, versao);
+    r.faixas.set(`${pasta}\n${nome}`, d.specifier ?? versao);
+  }
+  for (const [k, e] of Object.entries(objeto(j.packages))) {
+    const chave = k.replace(/\(.*/, ''), u = objeto(e).tarball ?? objeto(objeto(e).resolution).tarball;
+    r.pacotes.add(chave);
+    if (u !== undefined && !oficialNpm(String(u))) r.externos.add(chave);
+  }
+}
+function pnpmYaml(texto, r) {
+  const { pastas, externos, faixas, pacotes } = r;
   let topo = '', pasta = '.', grupo = false, nome = null, pacote = '';
   for (const l of texto.split(/\r?\n/)) {
     if (!l.trim()) continue;
@@ -127,8 +175,8 @@ function lerPnpm(texto) {
     const corte = l.trim().search(/:(?:\s|$)/);
     const chave = corte < 0 ? '' : semAspas(l.trim().slice(0, corte)), resto = corte < 0 ? '' : semAspas(l.trim().slice(corte + 1));
     const ehGrupo = (k) => /^(?:dev|optional)?dependencies$/i.test(k);
-    if (recuo === 0) { topo = chave; trocas ||= chave === 'overrides'; pasta = '.'; grupo = ehGrupo(chave); nome = null; continue; }
-    if (topo === 'packages') { if (recuo === 2) pacote = chave.replace(/^\//, ''); const u = /tarball: ['"]?([^\s'",}]+)/.exec(l); if (u && !oficialNpm(u[1])) externos.add(pacote.replace(/\(.*/, '')); continue; }
+    if (recuo === 0) { topo = chave; r.trocas ||= chave === 'overrides'; pasta = '.'; grupo = ehGrupo(chave); nome = null; continue; }
+    if (topo === 'packages') { if (recuo === 2) pacotes.add(pacote = chave.replace(/^\//, '').replace(/\(.*/, '')); const u = /tarball: ['"]?([^\s'",}]+)/.exec(l); if (u && !oficialNpm(u[1])) externos.add(pacote.replace(/\(.*/, '')); continue; }
     const base = topo === 'importers' ? 6 : ehGrupo(topo) ? 2 : 0;
     if (!base) continue;
     if (base === 6 && recuo === 2) { pasta = chave; grupo = false; continue; }
@@ -139,10 +187,46 @@ function lerPnpm(texto) {
     const v = recuo === base ? resto : recuo === base + 2 && chave === 'version' ? resto : '';
     if (v && nome) { if (!pastas.has(pasta)) pastas.set(pasta, new Map()); pastas.get(pasta).set(nome, v); }
   }
-  return { pastas, externos, faixas: trocas ? new Map() : faixas };
 }
 
 const lerJson = (t) => JSON.parse(t.replace(/^\ufeff/, ''));
+// Categorias do Pipfile.lock, inclusive as que o projeto criou. O índice de cada pacote está em _meta.
+const doPipfile = (d) => Object.entries(objeto(d)).filter(([g]) => g !== '_meta').flatMap(([, g]) => Object.entries(objeto(g)));
+const foraDoPypi = (v, d) => !v.version || ['path', 'git', 'file', 'url', 'editable', 'ref'].some((k) => k in v) || lista(objeto(d._meta).sources).some((s) => (v.index === undefined || s.name === v.index) && !oficialPypi(String(s.url ?? '')));
+// uv e poetry gravam a origem em `source`, e o pdm, no próprio pacote.
+const outroIndice = (p) => ['path', 'git', 'url', 'editable'].some((k) => k in p) || (p.source !== undefined && !oficialPypi(String(objeto(p.source).registry ?? '')));
+// Todos os pacotes de uma trava: [nome, versão, origem]. 'publica' está escrita na trava. 'presumida': o formato só grava o endereço
+// quando ele é outro, ou o campo não veio. Nesse caso o registro oficial confirma o nome antes da OSV.
+function pacotesDaTrava({ nome: trava, dados: d }) {
+  const deNpm = (e) => (e.link || e.inBundle || e.bundled || /^(?:file|git|https?|github)/.test(e.version ?? '') ? 'outra' : e.resolved ? (oficialNpm(e.resolved) ? 'publica' : 'outra') : 'presumida');
+  const l = [];
+  if (d instanceof Map) {
+    const entradas = new Map();
+    for (const [descritor, e] of d) {
+      if (descritor === '__metadata') continue;
+      if (!entradas.has(e)) entradas.set(e, false);
+      const m = /^((?:@[^/@]+\/)?[^@]+)@(?:npm:((?:@[^/@]+\/)?[^@]+)@)?/.exec(descritor);
+      if (m) { entradas.set(e, true); l.push([e.nome ?? m[2] ?? m[1], e.versao, e.interno || /^(?:@[^/@]+\/)?[^@]+@(?:file|link|portal|workspace):/.test(descritor) ? 'outra' : e.provada ? 'publica' : 'presumida']); }
+    }
+    if ([...entradas.values()].includes(false)) throw new Error('entrada sem nome');
+  } else if (d.pacotes) {
+    for (const k of d.pacotes) {
+      const m = /^((?:@[^/@]+\/)?[^/@:]+)[@/](\d[^@/_:]*)(?:_.*)?$/.exec(k);
+      l.push(m ? [m[1], m[2], d.externos.has(k) ? 'outra' : 'presumida'] : [k.slice(0, 80), null, 'outra']);
+    }
+  } else if (d.packages) {
+    for (const [k, e] of Object.entries(d.packages)) if (/(?:^|\/)node_modules\//.test(k)) l.push([e.name ?? k.split('node_modules/').at(-1), e.version, deNpm(e)]);
+  } else if (['package-lock.json', 'npm-shrinkwrap.json'].includes(trava)) {
+    const descer = (o, n) => { if (n > 200) throw new Error('trava funda demais'); for (const [k, e] of Object.entries(objeto(o))) { const a = /^npm:(.+)@([^@]+)$/.exec(e.version ?? ''); l.push([a?.[1] ?? k, a?.[2] ?? e.version, deNpm(e)]); descer(e.dependencies, n + 1); } };
+    descer(d.dependencies, 0);
+  } else if (trava === 'Pipfile.lock') {
+    for (const [k, v] of doPipfile(d)) l.push([k, v.version?.replace(/^==/, ''), foraDoPypi(v, d) ? 'outra' : 'presumida']);
+  } else {
+    const cargo = trava === 'Cargo.lock';
+    for (const p of lista(d.package)) l.push([String(p.name), p.version, cargo ? (oficialCargo(String(p.source ?? '')) ? 'publica' : 'outra') : outroIndice(p) ? 'outra' : p.source === undefined ? 'presumida' : 'publica']);
+  }
+  return l;
+}
 const LEITOR = { 'package-lock.json': lerJson, 'npm-shrinkwrap.json': lerJson, 'pnpm-lock.yaml': lerPnpm, 'yarn.lock': lerYarn, 'Pipfile.lock': lerJson, 'uv.lock': lerToml, 'poetry.lock': lerToml, 'pdm.lock': lerToml, 'Cargo.lock': lerToml };
 
 // { versao, interno, velha }. Sem resposta: {}.
@@ -192,7 +276,7 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
         try { const t = ler(rel); if (t !== null) r = { nome, dir: d, dados: LEITOR[nome](t) }; } catch { ilegiveis.push(`${rel}: arquivo de trava não entendido`); }
         cache.set(rel, r);
       }
-      if (cache.get(rel)) return cache.get(rel);
+      if (cache.get(rel)) { (cache.get(rel).usos ??= new Set()).add(dir); return cache.get(rel); }
       }
     }
     return null;
@@ -225,7 +309,8 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
     if (!itens.has(k)) itens.set(k, { eco, nome, versao: v, onde: [onde], ...extra });
     else if (!itens.get(k).onde.includes(onde)) itens.get(k).onde.push(onde);
   };
-  const pular = (nome, onde, motivo) => fora.push(`${nome} (${onde}): ${motivo}`);
+  const pulados = new Set();
+  const pular = (nome, onde, motivo) => { pulados.add(`${path.posix.dirname(onde)}\n${nome}`); fora.push(`${nome} (${onde}): ${motivo}`); };
 
   // Registros privados declarados no projeto
   const registros = (dir) => {
@@ -280,13 +365,13 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
     const limpo = resto.trim().replace(/^\((.*)\)$/, '$1').trim();
     const exata = /^={2,3}\s*v?([\w.+!-]+)$/.exec(limpo)?.[1] ?? (poetry ? /^v?(\d[\w.+!-]*)$/.exec(limpo)?.[1] : undefined);
     let achadas = [];
-    if (trava?.nome === 'Pipfile.lock') achadas = ['default', 'develop'].map((g) => objeto(trava.dados[g])).flatMap((g) => Object.entries(g).filter(([k]) => normalPypi(k) === n).map(([, v]) => ({ version: v.version?.replace(/^==/, ''), interno: !v.version })));
+    if (trava?.nome === 'Pipfile.lock') achadas = doPipfile(trava.dados).filter(([k]) => normalPypi(k) === n).map(([, v]) => ({ version: v.version?.replace(/^==/, ''), interno: foraDoPypi(v, trava.dados) }));
     else if (trava) {
       trava.porNome ??= Map.groupBy(lista(trava.dados.package), (p) => normalPypi(String(p.name)));
-      achadas = (trava.porNome.get(n) ?? []).map((p) => { const s = objeto(p.source); return { version: p.version, interno: p.source !== undefined && !(typeof s.registry === 'string' && oficialPypi(s.registry)) }; });
+      achadas = (trava.porNome.get(n) ?? []).map((p) => ({ version: p.version, interno: outroIndice(p) }));
     }
     if (achadas.some((a) => a.interno)) return pular(n, arq, 'não vem do PyPI, segundo a trava');
-    if (construcao && !exata) return pular(n, arq, 'ferramenta de construção sem versão fixa');
+    if (construcao && !exata) return void fora.push(`${n} (${arq}): ferramenta de construção sem versão fixa`);
     if (exata && achadas.length && !achadas.some((a) => a.version === exata)) fora.push(`${n} (${arq}): a trava está velha, com outra versão. As duas foram conferidas`);
     for (const v of new Set([...achadas.map((a) => a.version), ...(exata ? [exata] : [])])) por('pypi', nome, v, arq);
     if (!achadas.length && !exata) por('pypi', nome, null, arq);
@@ -387,13 +472,14 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
   const pipfile = (arq, dir) => {
     const t = lerToml(ler(arq));
     const usar = python(arq, dir, { trava: travaDe(dir, ['Pipfile.lock']), geral: indices(dir).geral || lista(t.source).some(externo) });
-    for (const g of ['packages', 'dev-packages']) tabelaPy(objeto(t[g]), arq, usar);
+    for (const [g, tabela] of Object.entries(t)) if (!['source', 'requires', 'scripts', 'pipenv'].includes(g)) tabelaPy(objeto(tabela), arq, usar);
   };
 
+  const cargoTrocado = (dir) => acima(dir).some((d) => ['config.toml', 'config'].some((n) => { const c = ler(path.posix.join(d, '.cargo', n)); return c !== null && 'replace-with' in objeto(objeto(lerToml(c).source)['crates-io']); }));
   const cargo = (arq, dir) => {
     const t = lerToml(ler(arq)), trava = travaDe(dir, ['Cargo.lock']);
     if (trava) trava.porNome ??= Map.groupBy(lista(trava.dados.package), (p) => String(p.name));
-    const trocado = acima(dir).some((d) => ['config.toml', 'config'].some((n) => { const c = ler(path.posix.join(d, '.cargo', n)); return c !== null && 'replace-with' in objeto(objeto(lerToml(c).source)['crates-io']); }));
+    const trocado = cargoTrocado(dir);
     const alvos = [t, objeto(t.workspace), ...Object.values(objeto(t.target))];
     for (const [apelido, v] of alvos.flatMap((a) => ['dependencies', 'dev-dependencies', 'build-dependencies'].flatMap((k) => Object.entries(objeto(a[k]))))) {
       const d = typeof v === 'string' ? { version: v } : objeto(v), nome = String(d.package ?? apelido);
@@ -414,5 +500,30 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
     try { fn?.(arq, path.posix.dirname(arq)); } catch { ilegiveis.push(`${arq}: não entendido`); }
   }
   try { requirements(); } catch { ilegiveis.push('requirements: não entendido'); }
-  return { itens: [...itens.values()], fora: [...new Set(fora)], ilegiveis: [...new Set(ilegiveis)] };
+
+  // Indiretas: o que está na trava e não foi pedido no manifesto. Passam pelos mesmos filtros de pacote interno.
+  const indiretas = new Map();
+  for (const [rel, trava] of cache) {
+    if (!trava?.usos) continue;
+    try {
+      const eco = trava.nome === 'Cargo.lock' ? 'cargo' : /^(?:Pipfile|uv|poetry|pdm)\.lock$/.test(trava.nome) ? 'pypi' : 'npm';
+      const usos = [...trava.usos];
+      const donos = usos.map((d) => (eco === 'npm' ? registros(d) : null));
+      const geral = eco === 'pypi' ? usos.some((d) => indices(d).geral || (trava.nome === 'Pipfile.lock' && lista(lerToml(ler(path.posix.join(d, 'Pipfile')) ?? '').source).some(externo))) : eco === 'cargo' && usos.some(cargoTrocado);
+      const conta = { outra: 0 };
+      for (const [bruto, versao, origem] of pacotesDaTrava(trava)) {
+        const nome = eco === 'pypi' ? normalPypi(bruto) : bruto, k = `${eco}:${nome}@${versao}`;
+        if (itens.has(k)) continue;
+        // Nome igual ao de um pacote do projeto não prova nada: o público com o mesmo nome precisa ser visto.
+        const interno = geral || donos.some((f) => f?.(nome)) || (eco === 'pypi' && origem === 'presumida' && usos.some((d) => pulados.has(`${d}\n${nome}`))) || privados.some(([p, n]) => bruto.startsWith(p) || (eco === 'pypi' && nome.startsWith(n)));
+        if (interno || origem === 'outra') { conta.outra++; continue; }
+        if (eco === 'npm' && origem === 'presumida' && doProjeto.has(nome)) { ilegiveis.push(`${nome} (${rel}): tem o nome de um pacote do projeto, e a trava não diz de onde veio. Se é interno, ponha em pacotesPrivados. Se não, mude o nome do seu`); continue; }
+        if (!NOMES[eco].test(nome) || !VERSAO.test(versao ?? '')) { ilegiveis.push(`${rel}: a trava tem pacote com nome ou versão fora do padrão`); continue; }
+        if (!indiretas.has(k)) indiretas.set(k, { eco, nome, versao, onde: [rel], ...(origem === 'presumida' || nome.startsWith('@') ? { confirmar: true } : {}), ...(eco === 'npm' ? { gerente: { 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn' }[trava.nome] ?? 'npm' } : {}) });
+        else if (!indiretas.get(k).onde.includes(rel)) indiretas.get(k).onde.push(rel);
+      }
+      if (conta.outra) fora.push(`${rel}: ${conta.outra} pacote(s) da trava são internos, embutidos ou de outra origem`);
+    } catch { ilegiveis.push(`${rel}: não consegui ler os pacotes indiretos`); }
+  }
+  return { itens: [...itens.values()], indiretas: [...indiretas.values()], fora: [...new Set(fora)], ilegiveis: [...new Set(ilegiveis)] };
 }

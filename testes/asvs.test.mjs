@@ -25,7 +25,7 @@ test('todo requisito citado pelo kit existe no ASVS', () => {
   const kit = path.join(REPO, 'kit');
   let citados = 0;
   for (const a of fs.readdirSync(kit, { recursive: true }).filter((n) => /\.(?:md|mjs|yml)$/.test(n))) {
-    for (const m of fs.readFileSync(path.join(kit, a), 'utf8').matchAll(/ASVS ((?:\d+\.\d+\.\d+(?:, | e )?)+)/g)) {
+    for (const m of fs.readFileSync(path.join(kit, a), 'utf8').matchAll(/(?<!M)ASVS ((?:\d+\.\d+\.\d+(?:, | e )?)+)/g)) {
       for (const id of m[1].match(/\d+\.\d+\.\d+/g)) {
         if (id === '5.0.0') continue;
         citados += 1;

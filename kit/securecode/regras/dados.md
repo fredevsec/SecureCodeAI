@@ -16,7 +16,7 @@ Base: ASVS 5.0 (V11, V13, V14, V16), MASVS-STORAGE, MASVS-CRYPTO, MASVS-PRIVACY 
 - Não use MD5, SHA-1, DES, RC4 ou ECB. Não crie algoritmo.
 
 ## Segredo
-- Vem de cofre ou variável de ambiente. O programa para no início se faltar um obrigatório, sem valor padrão.
+- Vem de cofre, de preferência. Variável de ambiente só quando não houver cofre. O programa para no início se faltar um obrigatório, sem valor padrão.
 - `.env` no `.gitignore`. O repositório leva só `.env.example`, com nome e sem valor.
 - O agente não lê nem preenche `.env`. A pessoa preenche.
 - Um segredo por ambiente e por serviço, com a menor permissão e troca planejada.

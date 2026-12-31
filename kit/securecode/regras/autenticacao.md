@@ -30,7 +30,7 @@ Prefira um provedor ou biblioteca conhecida. Escrever login do zero é a última
 ## OAuth e OIDC
 - Código de autorização com PKCE (S256), `state` e `nonce`. Nunca fluxo implícito nem senha direta.
 - `redirect_uri` por igualdade exata. App e página não guardam `client_secret`.
-- Só ligue conta por e-mail se o provedor confirmar `email_verified`.
+- Identifique a conta por `iss` e `sub` juntos, nunca só pelo e-mail. Ligar outro provedor a uma conta existente exige login nessa conta, mesmo com `email_verified`.
 
 ## Recuperação e segundo fator
 - Link de uso único, aleatório, guardado como hash, com validade de até 1 hora. O domínio do link vem da configuração, não do cabeçalho `Host`.

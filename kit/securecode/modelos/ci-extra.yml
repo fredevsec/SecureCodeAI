@@ -1,0 +1,145 @@
+# Modelo opcional. Não roda daqui: uma pessoa copia para .github/workflows/ os trabalhos que o projeto usa e apaga o resto.
+# Ferramentas conferidas em 31/12/2026. Para atualizar, troque a versão e o SHA-256 ou o digest pela página oficial de versões.
+name: SecureCode extra
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  schedule:
+    - cron: '41 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: securecode-extra-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Tem Dockerfile? Falha conhecida no sistema e nas bibliotecas da imagem.
+  imagem:
+    name: Imagem de contêiner (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Baixar com conferência de SHA-256
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/trivy.tar.gz" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+      - run: docker build -t app:conferir .
+      - run: '"$RUNNER_TEMP/trivy" image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 app:conferir'
+
+  # Tem Terraform, Kubernetes, CloudFormation ou Dockerfile? Configuração insegura.
+  infraestrutura:
+    name: Infraestrutura como código (Checkov)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Sem rede e só leitura: a ferramenta não baixa módulo nem envia nada.
+      - run: >-
+          docker run --rm --network none --read-only --tmpfs /tmp -v "$PWD:/codigo:ro"
+          bridgecrew/checkov:3.4.19@sha256:6a05d0e0402626e464cd24842a30661aef694fd6a5f2245fe5d9d65d50c8ef9f
+          -d /codigo --compact --quiet --skip-download
+
+  # Segunda análise de fluxo. Grátis em repositório público. No privado, exige licença do GitHub Code Security.
+  codeql:
+    name: Fluxo de dados (CodeQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read # exigido em repositório privado
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Deixe só o que o projeto tem. Linguagem compilada pode exigir outro build-mode.
+        linguagem: [javascript-typescript, python, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.linguagem }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+
+  # Sistema rodando. Só contra a cópia que este trabalho sobe, nunca contra produção nem site de outra pessoa.
+  zap:
+    name: Sistema rodando (OWASP ZAP)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ALVO: http://localhost:3000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Troque pelo comando do projeto. Banco vazio e dado fictício.
+      - run: docker compose up -d --build --wait
+      # Só mostra os avisos (-I). Para reprovar, gere o arquivo de regras com -g, marque FAIL no que importa e passe com -c.
+      - name: Conferência passiva
+        run: |
+          case "$ALVO" in http://localhost:*) ;; *) echo "O alvo precisa ser localhost"; exit 1 ;; esac
+          docker run --rm --network host ghcr.io/zaproxy/zaproxy:2.17.1@sha256:fe2488fefce791fb4cb8588a19b0a3b055f50c66fb6fb729e0f91e3a2c9d88d8 zap-baseline.py -I -t "$ALVO"
+
+  # Publica pacote ou binário? Lista do que ele leva dentro e prova de onde foi construído.
+  # A construção roda código de dependência, então fica num trabalho sem permissão de assinar.
+  construir:
+    name: Construção e SBOM
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Baixar com conferência de SHA-256
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/syft.tar.gz" https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz
+          echo "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8  $RUNNER_TEMP/syft.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
+      - run: '"$RUNNER_TEMP/syft" scan dir:. -o cyclonedx-json=sbom.cdx.json'
+      # Troque pela construção do projeto. O que for publicado precisa estar em dist/.
+      - run: |
+          npm ci --ignore-scripts
+          npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+
+  origem:
+    name: Prova de origem
+    needs: construir
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/**

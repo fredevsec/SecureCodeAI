@@ -10,9 +10,43 @@ const semCodigo = (t) => t.replace(/^```[\s\S]*?^```$/gm, '').replace(/`[^`\n]*`
 
 test('a lista das instruções e a pasta de guias são iguais', () => {
   const instrucoes = fs.readFileSync(path.join(REPO, 'kit/instrucoes.md'), 'utf8');
-  const trecho = instrucoes.slice(instrucoes.indexOf('- **Linguagens:**'), instrucoes.indexOf('O guia envelhece'));
+  const trecho = instrucoes.slice(instrucoes.indexOf('- **Linguagens:**'), instrucoes.indexOf('Se a mudança tocar'));
   const citados = [...trecho.matchAll(/`([a-z-]+)`/g)].map((m) => m[1]);
   assert.deepEqual(citados.toSorted(), guias.map((g) => g.nome).toSorted());
+});
+
+// Assuntos: mesma ideia dos guias, para tema de segurança e padrão.
+const ASSUNTOS = path.join(REPO, 'kit/securecode/assuntos');
+const assuntos = fs.readdirSync(ASSUNTOS).map((f) => ({ nome: f.replace(/\.md$/, ''), texto: fs.readFileSync(path.join(ASSUNTOS, f), 'utf8') }));
+
+test('a lista das instruções e a pasta de assuntos são iguais', () => {
+  const instrucoes = fs.readFileSync(path.join(REPO, 'kit/instrucoes.md'), 'utf8');
+  const trecho = instrucoes.slice(instrucoes.indexOf('- **Produto:**'), instrucoes.indexOf('O guia envelhece'));
+  assert.deepEqual([...trecho.matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]).toSorted(), assuntos.map((a) => a.nome).toSorted());
+});
+
+for (const { nome, texto } of assuntos) {
+  test(`assunto ${nome} tem data, seções, teste e fonte`, () => {
+    assert.match(texto, /^# .+\n\nConferido em \d\d\/\d\d\/\d{4}, com /);
+    for (const s of ['Quando ler', 'Regras', 'Teste de abuso', 'Fontes']) assert.ok(texto.includes(`\n## ${s}\n`), s);
+    assert.ok(texto.length < 8000, `${texto.length} caracteres: texto longo não é lido`);
+    assert.equal((texto.match(/^```/gm) ?? []).length % 2, 0);
+    assert.doesNotMatch(semCodigo(texto), /[—–;]/);
+    assert.doesNotMatch(texto, /\]\((?!https:\/\/)/);
+    const regras = texto.slice(texto.indexOf('## Regras'), texto.indexOf('## Teste de abuso')).split('\n').filter((l) => /^(?:- |\d+\. |\| \*{0,2}[A-Z0-9])/.test(l));
+    assert.ok(regras.length >= 10, `${regras.length} regras`);
+    assert.ok((texto.match(/\]\(https:/g) ?? []).length >= 5, 'assunto sem fonte');
+  });
+}
+
+test('o modelo de CI extra só usa ação por SHA, imagem por digest e alvo local', () => {
+  const t = fs.readFileSync(path.join(REPO, 'kit/securecode/modelos/ci-extra.yml'), 'utf8');
+  for (const [, ref] of t.matchAll(/uses: (\S+)/g)) assert.match(ref, /@[0-9a-f]{40}$/);
+  for (const [imagem] of t.matchAll(/(?:bridgecrew|ghcr\.io)\/\S+/g)) assert.match(imagem, /@sha256:[0-9a-f]{64}$/);
+  assert.equal((t.match(/curl -fsSL/g) ?? []).length, (t.match(/sha256sum -c -/g) ?? []).length);
+  assert.match(t, /^permissions:\n  contents: read$/m);
+  assert.doesNotMatch(t, /pull_request_target|secrets\./);
+  assert.match(t, /ALVO: http:\/\/localhost:/);
 });
 
 test('toda regra de área está na tabela das instruções, e a tabela não cita regra que não existe', () => {
