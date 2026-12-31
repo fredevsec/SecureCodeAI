@@ -1,0 +1,70 @@
+# SecureCodeAI
+
+![SecureCodeAI blocks SQL built from a variable and accepts the parameterized version](docs/capa.png)
+
+**[Português](README.md)** (main documentation)
+
+A kit that helps **Claude Code** and **Codex** write safer code from the first file, for web, API and mobile. It follows OWASP SAMM v2, a secure development lifecycle (SSDLC) and the 345 requirements of OWASP ASVS 5.0.0.
+
+The rules, guides and messages are in Brazilian Portuguese. The agents read them fine, and your code can be in any language.
+
+> **What it does not promise:** no kit guarantees code without vulnerabilities. This one reduces common flaws and forces you to think about threats, permissions and tests. Business logic and permission flaws still need human review.
+
+## Install
+
+You need Node.js 22 or newer and git. It downloads nothing and has no dependencies.
+
+Preview what would change:
+
+```sh
+node instalar.mjs /path/to/project --simular
+```
+
+Install, with the check also running on every commit:
+
+```sh
+node instalar.mjs /path/to/project --git-hooks
+```
+
+Existing files are preserved. If there is a conflict, nothing is written. `--remover` uninstalls.
+
+Then:
+
+1. **Claude Code** 2.1.295 or newer: open the project and trust the folder.
+2. **Codex:** trust the project and approve the hooks with `/hooks`. Without that they **do not run**.
+3. **GitHub:** require a pull request, one approval, Code Owners review and the SecureCode checks on your main branch.
+
+## What you get
+
+| Layer | What it does | Limit |
+|---|---|---|
+| Instructions | Requirements, threats, design and abuse tests, by area | The model can be wrong |
+| Agent guards | Block unsafe code, secrets, `.env` reads and dangerous commands | They match known patterns and can be bypassed |
+| Commit | Checks the staged lines | `--no-verify` skips it |
+| GitHub | Kit rules, data flow with Opengrep, gitleaks, OSV-Scanner and Semgrep | Only blocks if required on the branch |
+
+It also brings:
+
+- **49 technology guides**, from TypeScript, Go and Spring to Terraform, AWS and Solidity
+- **20 topics and standards**, such as tenant isolation, payments, incident response, OWASP AISVS and the OWASP Top 10 for LLMs and for agents
+- **A dependency check** of direct dependencies against Snyk and OSV, and of indirect ones against OSV
+- **An optional CI template** with Trivy, Checkov, CodeQL, OWASP ZAP and SBOM
+
+## Everyday commands
+
+```sh
+node .securecode/guard/varrer.mjs --alterados   # scan changed files
+node .securecode/guard/versoes.mjs              # check dependencies
+node .securecode/guard/fluxo.mjs                # data flow, needs Opengrep
+node .securecode/guard/asvs.mjs --nivel 2 --capitulo V8   # read ASVS requirements
+```
+
+Exit code 2 means the check did not run or was incomplete. It never means approved. When a block is also found, the code is 1 and the output still says the check was incomplete.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Issues in English are welcome. Report vulnerabilities privately through **Security > Report a vulnerability**.
+
+## License
+
+[MIT](LICENSE), except the ASVS text in `kit/securecode/asvs/`, which belongs to OWASP, translated by Frederico Monteiro, under [CC BY-SA 4.0](kit/securecode/asvs/LICENCA.md). Opengrep is not bundled: it is a separate program under LGPL-2.1.

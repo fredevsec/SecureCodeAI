@@ -5,7 +5,7 @@ import path from 'node:path';
 import { node, pasta, por, projeto } from './apoio.mjs';
 import { acharPrograma } from '../kit/securecode/guard/motor.mjs';
 import { dependencias, lerToml } from '../kit/securecode/guard/pacotes.mjs';
-import { buscarNaRede, comparar, conferir, linha, snykPelaApi } from '../kit/securecode/guard/versoes.mjs';
+import { buscarNaRede, comparar, conferir, conferirIndiretas, linha, snykPelaApi } from '../kit/securecode/guard/versoes.mjs';
 
 const AGORA = Date.parse('2026-12-24T12:00:00Z');
 const VELHA = 'Tue, 01 Dec 2026 00:00:00 GMT';
@@ -182,7 +182,7 @@ test('lê package-lock antigo, pnpm antigo e apelidos', (t) => {
   por(p, 'v6/package.json', '{"dependencies":{"vue":"^3.0.0","ap":"npm:zod@^4.0.0"}}');
   por(p, 'v6/pnpm-lock.yaml', "lockfileVersion: '6.0'\n\ndependencies:\n  ap:\n    specifier: npm:zod@^4.0.0\n    version: /zod@4.1.0\n  vue:\n    specifier: ^3.0.0\n    version: 3.5.0(typescript@5.9.3)\n");
   por(p, 'v9/package.json', '{"dependencies":{"ap":"npm:@s/k@^4.0.0"}}');
-  por(p, 'v9/pnpm-lock.yaml', "importers:\n  .:\n    dependencies:\n      ap:\n        specifier: npm:@s/k@^4.0.0\n        version: '@s/k@4.2.0(react@19.3.1)'\n");
+  por(p, 'v9/pnpm-lock.yaml', "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      ap:\n        specifier: npm:@s/k@^4.0.0\n        version: '@s/k@4.2.0(react@19.3.1)'\n");
   por(p, 'y/package.json', '{"dependencies":{"ap":"npm:axios@^1.0.0"}}');
   por(p, 'y/yarn.lock', '"ap@npm:axios@^1.0.0":\n  version "1.9.0"\n  resolved "https://registry.yarnpkg.com/axios/-/axios-1.9.0.tgz#x"\n');
   assert.deepEqual(lidas(p).itens, ['npm:@s/k@4.2.0', 'npm:axios@1.9.0', 'npm:minimist@0.0.8', 'npm:vue@3.5.0', 'npm:zod@4.1.0']);
@@ -226,7 +226,7 @@ test('nome interno não é consultado, venha de onde vier', (t) => {
   por(p, 'apps/web/package.json', dep('@interno/e'));
   ['git@github.com:o/x.git', 'ssh://git@h/x', 'gitlab:o/x', 'o/x', 'file:../x', 'workspace:*', 'https://example.com/x.tgz'].forEach((f, i) => por(p, `g${i}/package.json`, dep(`interno-g${i}`, f)));
   por(p, 'h/package.json', dep('interno-h'));
-  por(p, 'h/pnpm-lock.yaml', 'importers:\n  .:\n    dependencies:\n      interno-h:\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  interno-h@1.0.0:\n    resolution: {integrity: x, tarball: https://npm.example.com/h.tgz}\n');
+  por(p, 'h/pnpm-lock.yaml', 'lockfileVersion: 9.0\nimporters:\n  .:\n    dependencies:\n      interno-h:\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  interno-h@1.0.0:\n    resolution: {integrity: x, tarball: https://npm.example.com/h.tgz}\n');
   por(p, 'i/pyproject.toml', '[project]\ndependencies = ["interno-i==1.0"]\n[[tool.uv.index]]\nurl = "https://pypi.example.com/simple"\n');
   por(p, 'j/pyproject.toml', '[project]\ndependencies = ["interno_j==1.0"]\n[tool.uv.sources]\ninterno-j = { index = "x" }\n');
   por(p, 'k/pyproject.toml', '[tool.poetry.dependencies]\ninterno-k = "1.0"\n[[tool.poetry.source]]\nname = "x"\nurl = "https://pypi.example.com/simple"\n');
@@ -238,7 +238,7 @@ test('nome interno não é consultado, venha de onde vier', (t) => {
   const d = lidas(p, { pacotesPrivados: ['minha_empresa'] });
   assert.deepEqual(d.itens, []);
   assert.deepEqual(d.ilegiveis, []);
-  assert.equal(d.fora.length, 18);
+  assert.equal(d.fora.filter((f) => !/ pacote\(s\) /.test(f)).length, 18);
   por(p, 'requirements.txt', '--extra-index-url https://pypi.example.com/simple\ninterno-n==1.0\n');
   assert.deepEqual(lidas(p).itens, []);
 });
@@ -367,4 +367,147 @@ test('projeto grande cabe na consulta', async () => {
   const pacotes = Object.fromEntries(Array.from({ length: 1400 }, (_, i) => [`p${i}`, Object.fromEntries(Array.from({ length: 16 }, (_x, k) => [`1.0.${k}`, {}]))]));
   const { resultados } = await conferir(Object.keys(pacotes).map((n) => npm(n, '1.0.15')), { buscar: rede(pacotes).buscar, agora: AGORA });
   assert.ok(resultados.every((r) => r.estado === 'ok'));
+});
+
+const nomesDe = (l) => l.map((i) => `${i.eco}:${i.nome}@${i.versao}`).sort();
+const R = (n, v) => ({ version: v, resolved: `https://registry.npmjs.org/${n}/-/${n}-${v}.tgz` });
+test('lê as indiretas de cada tipo de trava, sem repetir a direta', (t) => {
+  const p = pasta(t);
+  por(p, 'n/package.json', '{"dependencies":{"a":"1.0.0"}}');
+  por(p, 'n/package-lock.json', JSON.stringify({ packages: { '': {}, 'node_modules/a': R('a', '1.0.0'), 'node_modules/b': R('b', '2.0.0'), 'node_modules/a/node_modules/b': R('b', '1.5.0'), 'node_modules/ap': { ...R('real', '3.0.0'), name: 'real' } } }));
+  por(p, 'velho/package.json', '{"dependencies":{"c":"1.0.0"}}');
+  por(p, 'velho/package-lock.json', JSON.stringify({ dependencies: { c: { ...R('c', '1.0.0'), dependencies: { d: R('d', '4.0.0') } } } }));
+  por(p, 'pn/package.json', '{"dependencies":{"e":"1.0.0"}}');
+  por(p, 'pn/pnpm-lock.yaml', "lockfileVersion: '9.0'\nimporters:\n\n  .:\n    dependencies:\n      e:\n        specifier: 1.0.0\n        version: 1.0.0\n\npackages:\n\n  e@1.0.0:\n    resolution: {integrity: x}\n\n  '@s/f@2.0.0':\n    resolution: {integrity: x}\n\n  /g/3.0.0_e@1.0.0:\n    resolution: {integrity: x}\n\n  /h@5.0.0(e@1.0.0):\n    resolution: {integrity: x}\n");
+  por(p, 'y1/package.json', '{"dependencies":{"i":"^1.0.0"}}');
+  por(p, 'y1/yarn.lock', '# yarn lockfile v1\n\ni@^1.0.0:\n  version "1.0.0"\n  resolved "https://registry.yarnpkg.com/i/-/i-1.0.0.tgz#x"\n\nj@^1.0.0, j@^1.1.0:\n  version "1.2.0"\n  resolved "https://registry.yarnpkg.com/j/-/j-1.2.0.tgz#x"\n');
+  por(p, 'y4/package.json', '{"dependencies":{"k":"^1.0.0"}}');
+  por(p, 'y4/yarn.lock', '"k@npm:^1.0.0":\n  version: 1.0.0\n  resolution: "k@npm:1.0.0"\n\n"@s/l@npm:^1.0.0":\n  version: 1.3.0\n  resolution: "@s/l@npm:1.3.0"\n');
+  por(p, 'py/pyproject.toml', '[project]\nname = "app"\ndependencies = ["m"]\n');
+  por(p, 'py/uv.lock', ['m', 'O_o'].map((n) => `[[package]]\nname = "${n}"\nversion = "1.0.0"\nsource = { registry = "https://pypi.org/simple" }\n`).join('\n'));
+  por(p, 'pf/Pipfile', '[packages]\nq = "*"\n');
+  por(p, 'pf/Pipfile.lock', JSON.stringify({ default: { q: { version: '==1.0.0' }, r: { version: '==2.0.0' } } }));
+  por(p, 'rs/Cargo.toml', '[dependencies]\nu = "1"\n');
+  por(p, 'rs/Cargo.lock', ['u', 'w'].map((n) => `[[package]]\nname = "${n}"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n`).join('\n'));
+  const { indiretas, ilegiveis } = dependencias(p);
+  assert.deepEqual(ilegiveis, []);
+  assert.deepEqual(nomesDe(indiretas), ['cargo:w@1.0.0', 'npm:@s/f@2.0.0', 'npm:@s/l@1.3.0', 'npm:b@1.5.0', 'npm:b@2.0.0', 'npm:d@4.0.0', 'npm:g@3.0.0', 'npm:h@5.0.0', 'npm:j@1.2.0', 'npm:real@3.0.0', 'pypi:o-o@1.0.0', 'pypi:r@2.0.0']);
+});
+
+test('indireta interna ou de outra origem não é consultada, e a sem endereço é confirmada antes', (t) => {
+  const p = pasta(t);
+  por(p, 'package.json', '{"name":"raiz","dependencies":{"a":"1.0.0"}}');
+  por(p, '.npmrc', '@priv:registry=https://npm.example.com/\n');
+  por(p, 'package-lock.json', JSON.stringify({ packages: { 'node_modules/a': R('a', '1.0.0'), 'node_modules/@priv/x': R('x', '1.0.0'), 'node_modules/outro': { version: '1.0.0', resolved: 'https://npm.example.com/o.tgz' }, 'node_modules/marcado': R('marcado', '1.0.0'), 'node_modules/calado': { version: '1.0.0' }, 'node_modules/ligado': { link: true, resolved: 'pacotes/ligado' }, 'pacotes/ligado': { version: '1.0.0' } } }));
+  por(p, 'rs/Cargo.toml', '[dependencies]\nu = "1"\n');
+  por(p, 'rs/Cargo.lock', '[[package]]\nname = "segredo-da-casa"\nversion = "1.0.0"\nsource = "registry+https://cargo.example.com/index"\n');
+  por(p, 'py/pyproject.toml', '[project]\nname = "app"\ndependencies = ["m"]\n[[tool.uv.index]]\nurl = "https://pypi.example.com/simple"\n');
+  por(p, 'py/uv.lock', '[[package]]\nname = "casa"\nversion = "1.0.0"\nsource = { registry = "https://pypi.org/simple" }\n');
+  const { indiretas, fora } = dependencias(p, { pacotesPrivados: ['marcado'] });
+  assert.deepEqual(indiretas.map((i) => [i.nome, i.confirmar]), [['calado', true]]);
+  assert.ok(fora.some((f) => /^package-lock\.json: 4 pacote\(s\) da trava são internos/.test(f)), fora.join('\n'));
+  assert.ok(!fora.join().includes('segredo-da-casa'));
+});
+
+test('trava nova do pnpm: vários documentos, JSON com vírgula sobrando, e formato desconhecido é erro', (t) => {
+  const p = pasta(t);
+  por(p, 'package.json', '{"dependencies":{"a":"1.0.0","exata":"2.1.4","apelido":"npm:real@3.5.0","local":"link:../local"}}');
+  const cabeca = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n\npackages:\n\n  gerente@12.0.0:\n    resolution: {integrity: x}\n\n---\n";
+  const corpo = (v) => `{\n\t"lockfileVersion": "${v}",\n\t"projects": {\n\t\t".": {"dependencies": {"a": {"specifier": "1.0.0", "version": "1.0.0",}, "exata": "2.1.4", "apelido": "npm:real@3.5.0", "local": "link:../local",},},\n\t},\n\t"packages": {\n\t\t"a@1.0.0": {"deprecated": "use b,] ou c,}",},\n\t\t"@s/b@2.0.0": {},\n\t\t"casa@1.0.0": {"tarball": "https://npm.example.com/c.tgz"},\n\t\t"@l/x@file:x": {},\n\t},\n}\n`;
+  por(p, 'pnpm-lock.yaml', cabeca + corpo('13.0'));
+  const d = dependencias(p);
+  assert.deepEqual([nomesDe(d.itens), nomesDe(d.indiretas), d.ilegiveis], [['npm:a@1.0.0', 'npm:exata@2.1.4', 'npm:real@3.5.0'], ['npm:@s/b@2.0.0', 'npm:gerente@12.0.0'], []]);
+  for (const ruim of [cabeca + corpo('14.0'), cabeca + 'outra: coisa\n', "lockfileVersion: '10.0'\n", '']) {
+    por(p, 'pnpm-lock.yaml', ruim);
+    assert.match(dependencias(p).ilegiveis.join(), /não entendido/);
+  }
+});
+
+test('nome igual ao de um pacote do projeto não esconde o público', (t) => {
+  const p = pasta(t);
+  por(p, 'package.json', '{"name":"app","dependencies":{"a":"1.0.0","c":"github:eu/c"}}');
+  por(p, 'exemplos/package.json', '{"name":"b"}');
+  por(p, 'package-lock.json', JSON.stringify({ packages: { 'node_modules/a': R('a', '1.0.0'), 'node_modules/b': R('b', '0.0.8'), 'node_modules/c': { version: '2.0.0', resolved: 'git+ssh://git@github.com/eu/c.git#x' }, 'node_modules/a/node_modules/c': R('c', '0.0.1') } }));
+  assert.deepEqual(nomesDe(dependencias(p).indiretas), ['npm:b@0.0.8', 'npm:c@0.0.1']);
+  // No pnpm a trava não prova a origem: na dúvida, não aprova nem envia.
+  por(p, 'pn/package.json', '{"dependencies":{"a":"1.0.0"}}');
+  por(p, 'pn/pnpm-lock.yaml', "lockfileVersion: '9.0'\nimporters:\n\n  .:\n    dependencies:\n      a:\n        specifier: 1.0.0\n        version: 1.0.0\n\npackages:\n\n  b@0.0.7:\n    resolution: {integrity: x}\n");
+  const d = dependencias(p);
+  assert.ok(!nomesDe(d.indiretas).includes('npm:b@0.0.7'));
+  assert.match(d.ilegiveis.join(), /^b \(pn\/pnpm-lock\.yaml\): tem o nome de um pacote do projeto/);
+});
+
+test('Python: origem privada na trava não é consultada, e categoria extra do Pipenv é', (t) => {
+  const p = pasta(t);
+  por(p, 'pdm/pyproject.toml', '[project]\nname = "app"\ndependencies = ["m", "casa-d"]\n');
+  por(p, 'pdm/pdm.lock', '[[package]]\nname = "m"\nversion = "1.0.0"\n\n[[package]]\nname = "casa-a"\nversion = "1.0.0"\npath = "./libs/a"\n\n[[package]]\nname = "casa-b"\nversion = "1.0.0"\ngit = "ssh://git@git.example.com/b.git"\n\n[[package]]\nname = "casa-d"\nversion = "1.0.0"\npath = "./libs/d"\n');
+  por(p, 'pip/Pipfile', '[packages]\nq = "*"\n[docs]\njinja2 = "==2.10"\n');
+  por(p, 'pip/Pipfile.lock', JSON.stringify({ _meta: { sources: [{ name: 'pypi', url: 'https://pypi.org/simple' }] }, default: { q: { version: '==1.0.0', index: 'pypi' }, 'casa-p': { version: '==1.0', path: './x' } }, docs: { jinja2: { version: '==2.10', index: 'pypi' }, s: { version: '==3.0', index: 'pypi' } } }));
+  por(p, 'priv/Pipfile', '[packages]\n');
+  por(p, 'priv/Pipfile.lock', JSON.stringify({ _meta: { sources: [{ name: 'pypi', url: 'https://pypi.org/simple' }, { name: 'casa', url: 'https://pypi.example.com/simple' }] }, default: { 'casa-i': { version: '==1.0', index: 'casa' }, 'casa-s': { version: '==1.0' }, v: { version: '==1.0', index: 'pypi' } } }));
+  const d = dependencias(p);
+  assert.deepEqual([nomesDe(d.itens), nomesDe(d.indiretas)], [['pypi:jinja2@2.10', 'pypi:m@1.0.0', 'pypi:q@1.0.0'], ['pypi:s@3.0', 'pypi:v@1.0']]);
+});
+
+test('yarn berry: chave longa em duas linhas é lida, e entrada sem nome não some calada', (t) => {
+  const p = pasta(t);
+  por(p, 'package.json', '{"dependencies":{"a":"^1.0.0"}}');
+  const longa = Array.from({ length: 80 }, (_, i) => `b@npm:^0.0.${i}`).join(', ');
+  const cabeca = '__metadata:\n  version: 8\n\n"a@npm:^1.0.0":\n  version: 1.0.0\n  resolution: "a@npm:1.0.0"\n\n';
+  por(p, 'yarn.lock', `${cabeca}? "${longa}"\n:\n  version: 0.0.8\n  resolution: "b@npm:0.0.8"\n`);
+  const d = dependencias(p);
+  assert.deepEqual([nomesDe(d.indiretas), d.ilegiveis], [['npm:b@0.0.8'], []]);
+  assert.ok(d.indiretas[0].confirmar, 'o berry não grava o registro, então o nome é confirmado antes da OSV');
+  por(p, 'yarn.lock', `${cabeca}"???":\n  version: 0.0.8\n`);
+  assert.match(dependencias(p).ilegiveis.join(), /não consegui ler os pacotes indiretos/);
+});
+
+test('yarn: apelido vale pelo nome real, e pacote local não conta como público nem deixa incompleta', (t) => {
+  const p = pasta(t);
+  por(p, 'package.json', '{"dependencies":{"a":"^1.0.0"}}');
+  por(p, 'yarn.lock', '# yarn lockfile v1\n\na@^1.0.0:\n  version "1.0.0"\n  resolved "https://registry.yarnpkg.com/a/-/a-1.0.0.tgz#x"\n\n"ap@npm:minimist":\n  version "0.0.8"\n  resolved "https://registry.yarnpkg.com/minimist/-/minimist-0.0.8.tgz#x"\n\n"ap2@npm:@s/x":\n  version "1.0.0"\n  resolved "https://registry.yarnpkg.com/@s%2fx/-/x-1.0.0.tgz#x"\n\n"local@file:./local":\n  version "1.0.0"\n\n"@c/ligado@link:./x":\n  version "0.0.0"\n');
+  const d = dependencias(p);
+  assert.deepEqual([nomesDe(d.indiretas), d.ilegiveis], [['npm:@s/x@1.0.0', 'npm:minimist@0.0.8'], []]);
+});
+
+test('trava hostil do pnpm não prende o programa', (t) => {
+  const p = pasta(t);
+  por(p, 'package.json', '{"dependencies":{"a":"1.0.0"}}');
+  for (const miolo of ['"' + '\\"'.repeat(1e6), '"a"' + ','.repeat(1e6), '"a",' + ' '.repeat(1e6), '['.repeat(1e6)]) {
+    por(p, 'pnpm-lock.yaml', `{${miolo}`);
+    const ini = performance.now();
+    assert.match(dependencias(p).ilegiveis.join(), /não entendido/);
+    assert.ok(performance.now() - ini < 5000);
+  }
+});
+
+test('nome que a trava não prova público passa antes pelo registro, e o ausente não vai à OSV', async () => {
+  const { buscar, pedidos } = rede({ c: { '1.0.0': {} } });
+  const vistos = [];
+  const espiao = async (url, o = {}) => {
+    vistos.push([url, JSON.stringify(o.corpo ?? '')]);
+    return o.metodo === 'HEAD' ? { status: url.endsWith('/c') ? 200 : 404, texto: '' } : buscar(url, o);
+  };
+  const r = await conferirIndiretas([{ ...npm('c', '1.0.0'), confirmar: true }, { ...npm('@casa/x', '1.0.0'), confirmar: true }], { buscar: espiao, agora: AGORA });
+  assert.deepEqual(r.map((x) => [x.nome, x.estado]), [['@casa/x', 'inexistente']]);
+  assert.ok(vistos.some(([u]) => u.includes('api.osv.dev')) && !vistos.some(([u, c]) => u.includes('api.osv.dev') && c.includes('casa')));
+  assert.ok(pedidos.length > 0);
+  await assert.rejects(conferirIndiretas([{ ...npm('c', '1.0.0'), confirmar: true }], { buscar: async () => ({ status: 500, texto: '' }) }), /registro/);
+});
+
+test('nome hostil em indireta não segue para a rede', (t) => {
+  const p = pasta(t);
+  por(p, 'package.json', '{"dependencies":{"a":"1.0.0"}}');
+  por(p, 'package-lock.json', JSON.stringify({ packages: { 'node_modules/a': R('a', '1.0.0'), 'node_modules/b;calc': R('b', '1.0.0'), 'node_modules/c': R('c', '1 && calc') } }));
+  const { indiretas, ilegiveis } = dependencias(p);
+  assert.deepEqual(indiretas, []);
+  assert.equal(ilegiveis.length, 1);
+});
+
+test('indireta com falha volta com a versão limpa, e a limpa não gasta consulta ao registro', async () => {
+  const { buscar, pedidos } = rede({ b: { '1.0.0': { osv: ['GHSA-1'] }, '1.0.5': {} }, c: { '1.0.0': {} } });
+  const ruins = await conferirIndiretas([npm('b', '1.0.0'), npm('c', '1.0.0')], { buscar, agora: AGORA });
+  assert.deepEqual(ruins.map((r) => [r.nome, r.estado, r.indireta, r.compativel.versao]), [['b', 'falha', true, '1.0.5']]);
+  assert.ok(!pedidos.some((u) => u.endsWith('/c')));
+  await assert.rejects(conferirIndiretas([npm('b', '1.0.0')], { buscar: async () => ({ status: 500, texto: '' }) }), /OSV/);
 });

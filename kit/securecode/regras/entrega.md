@@ -23,7 +23,7 @@ Base: OWASP Top 10:2025 (A02, A03, A08), ASVS 5.0 (V13, V15) e SAMM (Build e Dep
 
 ## CI (GitHub Actions)
 - `permissions: contents: read` no topo. Aumente só no trabalho que precisa.
-- Ação de terceiro fixada pelo SHA completo, com a versão em comentário.
+- Ação de terceiro fixada pelo SHA completo, com a versão em comentário. Ação que chama outra ação: veja o arquivo de trava em `.securecode/guias/github-actions.md`.
 - Não use `pull_request_target` com código do PR. Texto de PR ou issue entra por `env`, nunca dentro de `run`.
 - Nuvem por OIDC, sem chave fixa. Segredo de produção em ambiente com aprovação de uma pessoa.
 - `actions/checkout` com `persist-credentials: false`.
@@ -37,6 +37,9 @@ Base: OWASP Top 10:2025 (A02, A03, A08), ASVS 5.0 (V13, V15) e SAMM (Build e Dep
 - Menor permissão, sem `*` em ação e recurso. Banco e administração fora da internet.
 - Armazenamento privado por padrão. Cifra e cópia de segurança ligadas, com restauração testada.
 - Produção, homologação e desenvolvimento separados, com credenciais próprias.
+
+## Conferência a mais
+Há um modelo com Trivy, Checkov, CodeQL, OWASP ZAP e SBOM em `.securecode/modelos/ci-extra.yml`. Ofereça à pessoa os trabalhos que servem ao projeto. Quem copia para `.github/workflows/` é ela.
 
 ## Liberação e operação
 - Uma pessoa aprova o merge e o deploy. Tenha a volta atrás testada, inclusive da mudança de banco.

@@ -34,8 +34,10 @@
 |---|---|
 | No Windows, um `node.exe` dentro do projeto pode ser chamado pelo agente ao iniciar o hook | O kit não controla essa busca. Abra só projeto em que confia |
 | Guia de tecnologia envelhece e indica versão que já tem falha | Data no topo, link do aviso oficial e ordem para conferir nele. O verificador de dependências do CI continua valendo |
+| O modelo `ci-extra.yml` é copiado sem ajuste e parece proteger o que não roda | O arquivo diz o que trocar, e o README traz o limite de cada trabalho. Versões fixas envelhecem: a pessoa atualiza |
+| Assunto ou guia ensina algo errado ou velho | Fonte oficial em link, data no topo, revisão antes de publicar. Não vale como parecer jurídico nem certificação |
 | Seguir "sempre a mais nova" instala pacote sequestrado | Versão com menos de 3 dias é sinalizada, versão retirada do registro bloqueia, comando com `--ignore-scripts`. Ataque descoberto depois de 3 dias ainda passa |
-| Consulta de versão revela pacote interno ou o token do Snyk | Lista fixa de endereços, sem redirecionamento, pacote privado pulado, token só do ambiente e só para o Snyk, fora do PR no CI. Escopo privado definido só no `.npmrc` do usuário não é visto: use `pacotesPrivados` |
+| Consulta de versão, direta ou indireta, revela pacote interno ou o token do Snyk | Lista fixa de endereços, sem redirecionamento, pacote privado pulado, indireta de outra origem na trava não consultada, nome que a trava não prova público confirmado no registro oficial antes de ir à OSV, token só do ambiente e só para o Snyk, fora do PR no CI. Registro privado definido só na máquina do usuário não é visto, e o nome chega ao registro oficial: use `pacotesPrivados` |
 | SonarQube ligado ao agente vaza código ou token, ou fere a licença | O kit não instala nem liga. A regra pede autorização da pessoa e só o MCP oficial. É instrução, sem trava |
 | A regra de fluxo aceita uma conferência fraca como boa | Revisão. Exemplos falhos e seguros em `testes/fluxo/` |
 | Hook do Codex não roda sem aprovação da pessoa, e falha dele não bloqueia | README avisa, commit e CI cobrem |

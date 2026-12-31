@@ -27,14 +27,22 @@ Leia a regra da área antes de mexer nela:
 
 Leia também o guia da tecnologia, em `.securecode/guias/<nome>.md`, antes de escrever código nela:
 
-- **Linguagens:** `typescript`, `nodejs`, `python`, `rust`
-- **Telas:** `nextjs`, `react`, `react-native`, `expo`
-- **APIs:** `nestjs`, `fastapi`, `axum`, `medusa`
-- **Dados e filas:** `postgresql`, `prisma`, `redis`, `rabbitmq`
-- **Blockchain:** `ethers`, `bitcoin-liquid`, `solana`, `tron`
-- **Infraestrutura:** `docker`, `kubernetes`, `argocd`, `fluent-bit`, `elasticsearch`
+- **Linguagens:** `typescript`, `nodejs`, `python`, `rust`, `go`
+- **Telas:** `nextjs`, `react`, `vue`, `angular`, `svelte`
+- **Apps:** `react-native`, `expo`, `flutter`, `kotlin-android`, `swift-ios`
+- **APIs:** `nestjs`, `fastapi`, `django`, `axum`, `medusa`, `java-spring`, `php-laravel`, `csharp-dotnet`, `ruby-rails`
+- **Dados e filas:** `postgresql`, `mysql`, `mongodb`, `prisma`, `supabase`, `firebase`, `redis`, `rabbitmq`, `elasticsearch`
+- **Blockchain:** `ethers`, `solidity`, `bitcoin-liquid`, `solana`, `tron`
+- **Infraestrutura:** `docker`, `kubernetes`, `argocd`, `terraform`, `github-actions`, `nginx`, `fluent-bit`, `aws`, `google-cloud`, `azure`, `cloudflare`
 
-O guia envelhece. Versão mínima e falha conhecida: confira no aviso oficial que ele cita e na versão instalada no projeto. Tecnologia sem guia: procure o manual oficial de segurança dela antes de codar.
+Se a mudança tocar um destes assuntos, leia só o que se aplica, em `.securecode/assuntos/<nome>.md`:
+
+- **Produto:** `isolamento-de-clientes`, `pagamentos`, `login-moderno`, `fraude`, `lgpd`
+- **Base:** `segredos`, `criptografia`, `logs-e-alertas`, `cadeia-de-fornecimento`, `testes-avancados`
+- **Operação:** `incidente`, `copia-de-seguranca`, `maturidade-samm`
+- **Padrões:** `aisvs`, `top10-llm`, `top10-agentes`, `masvs-mastg`, `wstg`, `cis`, `pci-dss`
+
+O guia envelhece, e o assunto também. Versão mínima e falha conhecida: confira no aviso oficial que ele cita e na versão instalada no projeto. Tecnologia sem guia: procure o manual oficial de segurança dela antes de codar.
 
 ## Regras que valem sempre
 

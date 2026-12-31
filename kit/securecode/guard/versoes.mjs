@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Confere as dependências diretas no Snyk e na OSV e indica a versão mais nova sem falha conhecida. Não altera nada.
+// Confere as dependências diretas no Snyk e na OSV e indica a versão mais nova sem falha conhecida. As indiretas são conferidas na OSV. Não altera nada.
 // Único programa do kit que usa a rede. Só saem nome e versão de pacote público, e só para os endereços de HOSTS.
 // Saída 0: nada que bloqueie. 1: há versão com falha conhecida, retirada ou não fixada. 2: a conferência não pôde ser feita, ou ficou incompleta.
 import fs from 'node:fs';
@@ -278,6 +278,28 @@ export async function conferir(itens, { buscar = buscarNaRede, snyk = null, agor
   return { resultados, avisos: [...avisos], snyk: snyk ? { nome: snyk.nome, consultados } : null };
 }
 
+// Indiretas: a OSV confere todas, e só as que têm falha vão ao registro para achar a correção.
+// Se a trava não prova que o nome é público, o registro confirma antes. O que não existe lá pode ser interno e não segue para a OSV.
+const ENDERECO = { npm: (n) => `https://registry.npmjs.org/${n.replace('/', '%2F')}`, pypi: (n) => `https://pypi.org/pypi/${n}/json` };
+async function existe({ eco, nome }, buscar) {
+  const { status } = await buscar(ENDERECO[eco](nome), { metodo: 'HEAD' });
+  if (status !== 200 && status !== 404 && status !== 410) throw new Error(`o registro ${eco} respondeu ${status}`);
+  return status === 200;
+}
+export async function conferirIndiretas(indiretas, { buscar = buscarNaRede, agora = Date.now() } = {}) {
+  const nomes = [...new Map(indiretas.filter((i) => i.confirmar).map((i) => [`${i.eco}:${i.nome}`, i])).entries()];
+  const respostas = await emParalelo(nomes, 12, ([, i]) => existe(i, buscar));
+  const ausentes = new Set(nomes.filter((_, k) => !respostas[k]).map(([k]) => k));
+  const sumidas = indiretas.filter((i) => ausentes.has(`${i.eco}:${i.nome}`)).map((i) => ({ ...i, estado: 'inexistente', indireta: true }));
+  indiretas = indiretas.filter((i) => !ausentes.has(`${i.eco}:${i.nome}`));
+  if (!indiretas.length) return sumidas;
+  const osv = await falhasNaOsv(indiretas, buscar);
+  const ruins = indiretas.filter((i) => osv.get(`${i.eco}:${i.nome}@${i.versao}`).length);
+  if (!ruins.length) return sumidas;
+  const { resultados } = await conferir(ruins, { buscar, agora });
+  return [...sumidas, ...resultados.map((r) => ({ ...r, indireta: true }))];
+}
+
 // ---------- saída
 const comando = (i, versao) => ({
   npm: { npm: `npm install --save-exact --ignore-scripts ${i.nome}@${versao}`, pnpm: `pnpm add --save-exact --ignore-scripts ${i.nome}@${versao}`, yarn: `yarn add --exact ${i.nome}@${versao}` }[i.gerente ?? 'npm'],
@@ -290,6 +312,22 @@ const resumo = (f) => {
   const graves = [['critical', 'crítica(s)'], ['high', 'alta(s)']].map(([g, t]) => [f.snyk?.filter((x) => x.gravidade === g).length, t]).filter(([n]) => n).map(([n, t]) => `${n} ${t}`);
   return `${f.osv.length} na OSV${f.snyk ? `, ${f.snyk.length} no Snyk${graves.length ? ` (${graves.join(', ')})` : ''}` : ''}`;
 };
+
+// Quem manda na versão da indireta é a direta que a trouxe. Forçar é a segunda opção.
+const ACHAR = { npm: { npm: 'npm ls', pnpm: 'pnpm why', yarn: 'yarn why' }, cargo: 'cargo tree -i' };
+function formatarIndireta(r) {
+  const quem = r.eco === 'npm' ? ACHAR.npm[r.gerente ?? 'npm'] : ACHAR[r.eco];
+  const ids = r.falhas?.osv ?? [];
+  const l = [`[BLOQUEIA] ${r.eco} ${r.nome} ${r.versao} (indireta) em ${r.onde.slice(0, 3).join(', ')}`];
+  if (r.estado === 'retirada') l.push('  Esta versão foi retirada do registro. Pode ter sido comprometida: procure o aviso oficial.');
+  if (r.estado === 'inexistente') return `${l[0]}\n  Não existe no registro público, ou é privado nele. Pacote interno: ponha em "pacotesPrivados" de .securecode/config.json. Se não é seu, procure o aviso oficial.`;
+  if (ids.length) l.push(`  Falhas conhecidas: ${ids.length} na OSV. Ex.: ${ids.slice(0, 3).join(', ')}`);
+  l.push(`  ${quem ? `Ache quem a trouxe com "${quem} ${r.nome}"` : 'Ache quem a trouxe na trava'} e atualize a dependência direta.`);
+  const alvo = [r.compativel, r.maisNova].find((x) => x && !x.restam && x.versao !== r.versao);
+  if (alvo) l.push(`  Versão limpa: ${alvo.versao}${linha(alvo.versao, r.eco) === linha(r.versao, r.eco) ? '' : ' (outra linha: pode quebrar a direta)'}. Se a direta ainda não a usa, force pela opção do gerenciador (${{ npm: '"overrides" ou "resolutions"', pypi: 'restrição de versão', cargo: 'cargo update --precise' }[r.eco]}) e rode os testes.`);
+  else l.push('  Não achei versão limpa. Avalie trocar a dependência direta e registre o risco.');
+  return l.join('\n');
+}
 
 function formatarItem(r) {
   const l = [`[${TITULO[r.estado]}] ${r.eco} ${r.nome} ${r.versao ?? '(sem versão travada)'} em ${r.onde.slice(0, 3).join(', ')}${r.onde.length > 3 ? ` e mais ${r.onde.length - 3}` : ''}`];
@@ -323,27 +361,31 @@ function doArgumento(t) {
 
 async function principal(args) {
   const opcoes = args.filter((a) => a.startsWith('--')), pedidos = args.filter((a) => !a.startsWith('--'));
-  const ruim = opcoes.find((o) => !['--json', '--sem-snyk'].includes(o));
-  if (ruim) throw new Error(`opção desconhecida: ${nomeLimpo(ruim)}. Use --json ou --sem-snyk`);
+  const ruim = opcoes.find((o) => !['--json', '--sem-snyk', '--so-diretas'].includes(o));
+  if (ruim) throw new Error(`opção desconhecida: ${nomeLimpo(ruim)}. Use --json, --sem-snyk ou --so-diretas`);
   const config = lerConfig(), { pacotesPrivados = [] } = config;
-  const { itens, fora, ilegiveis } = pedidos.length ? { itens: pedidos.map(doArgumento), fora: [], ilegiveis: [] } : dependencias(RAIZ, config);
+  const { itens, indiretas, fora, ilegiveis } = pedidos.length ? { itens: pedidos.map(doArgumento), indiretas: [], fora: [], ilegiveis: [] } : dependencias(RAIZ, config);
   const interno = pedidos.length && itens.find((i) => pacotesPrivados.some((p) => i.nome.startsWith(i.eco === 'pypi' ? normalPypi(p) : p)));
   if (interno) throw new Error(`${interno.nome} está marcado como interno e não será consultado`);
   const snyk = opcoes.includes('--sem-snyk') ? null : snykPelaApi(process.env, buscarNaRede) ?? snykPeloPrograma(RAIZ);
   const { resultados, avisos, snyk: uso } = await conferir(itens, { snyk });
-  const bloqueia = resultados.filter((r) => TITULO[r.estado] === 'BLOQUEIA').length;
+  const soDiretas = opcoes.includes('--so-diretas');
+  const ruins = soDiretas ? [] : await conferirIndiretas(indiretas);
+  if (soDiretas && indiretas.length) avisos.push(`${indiretas.length} dependência(s) indireta(s) não conferida(s), a pedido`);
+  const bloqueia = resultados.filter((r) => TITULO[r.estado] === 'BLOQUEIA').length + ruins.length;
   const soltas = pedidos.length ? 0 : resultados.filter((r) => r.estado === 'sem-versao').length;
   const incompleta = ilegiveis.length > 0 || (!itens.length && fora.length > 0);
-  if (opcoes.includes('--json')) console.log(JSON.stringify({ resultados, avisos, fora, ilegiveis, snyk: uso }, null, 2));
+  if (opcoes.includes('--json')) console.log(JSON.stringify({ resultados, indiretas: { conferidas: soDiretas ? 0 : indiretas.length, comFalha: ruins }, avisos, fora, ilegiveis, snyk: uso }, null, 2));
   else {
     const ordem = Object.keys(TITULO);
     for (const r of resultados.toSorted((a, b) => ordem.indexOf(a.estado) - ordem.indexOf(b.estado))) if (r.estado !== 'ok' || pedidos.length) console.log(nomeLimpoEmLinhas(formatarItem(r)));
+    for (const r of ruins) console.log(nomeLimpoEmLinhas(formatarIndireta(r)));
     for (const f of fora) console.log(`Não consultado: ${nomeLimpo(f)}`);
     for (const f of ilegiveis) console.log(`NÃO ENTENDI: ${nomeLimpo(f)}`);
     for (const a of avisos) console.log(`AVISO: ${nomeLimpo(a)}`);
     if (!snyk && !opcoes.includes('--sem-snyk')) console.log('AVISO: Snyk não configurado. Só a OSV foi consultada.');
-    console.log(`\nSecureCode: ${resultados.length} dependência(s) direta(s) conferida(s), ${bloqueia} bloqueio(s), ${soltas} sem versão fixa, ${resultados.filter((r) => r.estado === 'atrasada').length} atrasada(s). Fontes: OSV${uso ? ` e ${uso.nome} (${uso.consultados} consulta(s))` : ''}.`);
-    console.log('Dependência indireta não entra aqui. Falha recente pode não estar em nenhuma base: confira o aviso oficial do projeto.');
+    console.log(`\nSecureCode: ${resultados.length} dependência(s) direta(s) e ${soDiretas ? 0 : indiretas.length} indireta(s) conferida(s), ${bloqueia} bloqueio(s), ${soltas} sem versão fixa, ${resultados.filter((r) => r.estado === 'atrasada').length} atrasada(s). Fontes: OSV${uso ? ` e ${uso.nome} (${uso.consultados} consulta(s))` : ''}.`);
+    console.log('Indireta é conferida só na OSV, e só quando há arquivo de trava. Falha recente pode não estar em nenhuma base: confira o aviso oficial do projeto.');
   }
   if (incompleta) console.error('SecureCode: a conferência ficou incompleta. Não conte como aprovada.');
   return bloqueia || soltas ? 1 : incompleta ? 2 : 0;
