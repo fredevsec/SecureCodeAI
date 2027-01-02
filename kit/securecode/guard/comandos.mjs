@@ -62,7 +62,8 @@ const NEGAR = [
   [algum(/\bNODE_TLS_REJECT_UNAUTHORIZED["']?\s{0,9}=\s{0,9}["']?0|\bstrict-ssl["']?[\s=]{1,9}["']?false|\bhttp\.sslVerify["']?[\s=]{1,9}["']?false|\bGIT_SSL_NO_VERIFY\s{0,9}=|--trusted-host\b/i), 'desligar a verificação de certificado'],
   [algum(new RegExp(`\\bgit\\b${P}\\s--no-verif\\w*|\\bgit\\s{1,9}(?:-[cC]\\s{1,9}\\S{1,200}\\s{1,9}|--?[\\w-]{1,40}(?:=\\S{0,200})?\\s{1,9}){0,6}commit\\b${P}\\s-[a-zA-Z]{0,9}n[a-zA-Z]{0,9}(?=\\s|$)`)), 'pular as verificações do git'],
   [algum(/\bcore\.hooksPath\b/i), 'trocar as verificações do git'],
-  [algum(new RegExp(`\\bgit\\b${P}\\bpush\\b${P}\\s(?:--force(?!-with-lease)|-[a-zA-Z]{0,9}f[a-zA-Z]{0,9})(?=\\s|$)`)), 'sobrescrever o histórico remoto'],
+  // Parte do "push" e olha para trás: com os dois lados para a frente, um comando longo multiplicava as tentativas.
+  [algum(new RegExp(`\\bpush\\b(?<=\\bgit\\b${P}push)${P}\\s(?:--force(?!-with-lease)|-[a-zA-Z]{0,9}f[a-zA-Z]{0,9})(?=\\s|$)`)), 'sobrescrever o histórico remoto'],
   [algum(APAGA_RM, APAGA_WINDOWS, APAGA_FIND), 'apagar a raiz ou a pasta do usuário'],
   [algum(new RegExp(`\\bchmod\\b${P}\\s(?:0?777|a\\+rwx|ugo\\+rwx)\\b`)), 'dar permissão total a todos'],
 ];
