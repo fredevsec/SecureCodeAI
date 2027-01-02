@@ -71,4 +71,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Issues in English are welcome. Report vu
 
 ## License
 
-[MIT](LICENSE), except the ASVS text in `kit/securecode/asvs/`, which belongs to OWASP, translated by Frederico Monteiro, under [CC BY-SA 4.0](kit/securecode/asvs/LICENCA.md). Opengrep is not bundled: it is a separate program under LGPL-2.1.
+Anyone may use the kit for free, including at work, and install it in their projects. Changing it, publishing your own version or presenting it as yours requires written permission, requested through an issue. See the [SecureCodeAI License](LICENSE). It is source-available, not open source. Versions released under MIT stay under MIT for those who already have them.
+
+The exception is the ASVS text in `kit/securecode/asvs/`, which belongs to OWASP, translated by Frederico Monteiro, under [CC BY-SA 4.0](kit/securecode/asvs/LICENCA.md). Opengrep is not bundled: it is a separate program under LGPL-2.1.
