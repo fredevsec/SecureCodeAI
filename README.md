@@ -99,7 +99,7 @@ Outros modos: `--tudo`, `--preparados`, `--base main` e `--json`.
 ```
 
 - Vale para uma regra, um arquivo e um trecho. O trecho é só a linha quando o comando começa e termina nela sem dúvida, o que exige `;` no fim, ou Python ou Go, e nenhum comentário na linha. Nos outros casos é o arquivo inteiro, e a saída diz "presa ao arquivo inteiro": qualquer mudança nele derruba a exceção, fora linha em branco e recuo, e em Python o recuo também conta. Por isso, ponha o pedido na linha de cima.
-- A exceção também cai se mudar o nome do arquivo ou surgir uma linha igual. Se o trecho é a linha, mudar só de lugar não a derruba. Mudança em outra parte do código, como o valor de uma variável, não é percebida.
+- A exceção também cai se mudar o nome do arquivo ou surgir uma linha igual. Se o trecho é a linha, mudar só de lugar não a derruba, mas em Python mudar o recuo derruba. Mudança em outra parte do código, como o valor de uma variável, não é percebida.
 - O prazo é de até 12 meses. Depois dele, o achado volta a bloquear.
 - Quem pede não aprova, e a IA não aprova. O programa compara só os nomes. A prova da aprovação é a revisão do PR que muda a configuração, e por isso o `CODEOWNERS` cobre essa pasta.
 - No PR vale a configuração da branch de destino: registre a exceção antes, em um PR só dela.
