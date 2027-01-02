@@ -68,6 +68,7 @@ O guia envelhece, e o assunto também. Versão mínima e falha conhecida: confir
 
 - Uma trava recusou? Corrija a causa. Não contorne por outro comando, outro arquivo ou texto disfarçado.
 - Só uma pessoa altera `.securecode/`, os hooks, as permissões do agente e o fluxo de segurança do CI.
+- Modo offline ligado: não o desligue nem consulte o pacote por outro caminho (site, `npm view`, `npm audit`). Diga que a versão ficou sem conferir e peça a decisão da pessoa. Para ela decidir, mostre `node .securecode/guard/versoes.mjs --prever`.
 - Saída 2 de um programa do kit é conferência incompleta, não aprovação. Diga o que faltou. Registrar a lacuna em `naoConferido` é decisão da pessoa.
 - Dispensa de regra só com autorização da pessoa, na linha, com motivo: `securecode-ignorar REG-000: motivo`.
 - Commit, push, PR, merge, publicação e deploy só com pedido expresso.

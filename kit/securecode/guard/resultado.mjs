@@ -15,8 +15,8 @@ export function aceite(caminho, config) {
 
 // falta: devia ter sido conferido e não foi. Sem ela, o item está fora do que o programa se propõe a ler (imagem, binário, link para dentro).
 // Lacuna dentro de pasta ignorada já foi decidida na configuração. Submódulo e link aparecem sem a barra no fim.
-export function marcarAceites(todos, config) {
-  const pulados = todos.filter((p) => !ignorado(p.arquivo, config) && !ignorado(`${p.arquivo}/`, config));
+export const marcarAceites = (todos, config) => aceitar(todos.filter((p) => !ignorado(p.arquivo, config) && !ignorado(`${p.arquivo}/`, config)), config);
+export function aceitar(pulados, config) {
   for (const p of pulados) {
     const a = p.falta && aceite(p.arquivo, config);
     if (a) Object.assign(p, { falta: false, aceito: nomeLimpo(a.motivo) });
@@ -69,7 +69,7 @@ function commitDe(raiz) {
 // `conferidos`: quantos itens foram lidos. `faltas`: quantos deviam ter sido e não foram.
 export function fechar({ raiz, programa, modo, conferidos, bloqueios, faltas, aceitos = 0 }) {
   const incompleto = faltas > 0;
-  const estado = bloqueios && incompleto ? 'reprovado-e-incompleto' : bloqueios ? 'reprovado' : incompleto ? 'incompleto' : conferidos ? 'aprovado' : 'nao-se-aplica';
+  const estado = bloqueios && incompleto ? 'reprovado-e-incompleto' : bloqueios ? 'reprovado' : incompleto ? 'incompleto' : conferidos ? 'aprovado' : aceitos ? 'lacunas-aceitas' : 'nao-se-aplica';
   return {
     esquema: 1, programa, modo, estado, codigo: bloqueios ? 1 : incompleto ? 2 : 0, conferidos, bloqueios, faltas, aceitos, ...commitDe(raiz),
     kit: digest(raiz, ['guard', 'opengrep']), politica: digest(raiz, ['config.json']),
@@ -81,6 +81,7 @@ const FRASE = {
   reprovado: 'reprovado',
   incompleto: 'INCOMPLETO. Ficou algo sem conferir, e isso não conta como aprovação',
   'reprovado-e-incompleto': 'reprovado, e INCOMPLETO. Ficou algo sem conferir',
+  'lacunas-aceitas': 'nada foi conferido aqui. As lacunas foram aceitas na configuração',
   'nao-se-aplica': 'nada a conferir',
 };
 const COMO = 'Corrija a causa. Se não dá para conferir aqui e a pessoa aceita a lacuna, ela registra em .securecode/config.json: "naoConferido": [{ "caminho": "arquivo, pasta/ ou *.ext", "motivo": "como isso é conferido" }].';
@@ -90,5 +91,5 @@ export function mostrarPulados(pulados) {
 }
 export function mostrarResultado(r) {
   console.log(`Resultado: ${FRASE[r.estado]}.`);
-  if (r.faltas) console.log(COMO);
+  if (r.faltas && !r.modo.startsWith('consulta')) console.log(COMO); // pacote pedido não é arquivo, e não tem lacuna a aceitar
 }

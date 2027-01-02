@@ -69,11 +69,18 @@ const NEGAR = [
 ];
 
 const OPCOES = String.raw`(?:-\S{1,200}\s{1,9}){0,9}`;
+// Modo offline: ligar e ler são livres. Mudar ou apagar a variável, não. No PowerShell o valor pode ser uma conta, então vale até o fim do comando.
+const OFFLINE = new RegExp(String.raw`\bSECURECODE_OFFLINE\b`
+  + String.raw`(?<!(?:^|[\n;&|(])\s{0,9}(?:(?:rg|grep|git\s{1,9}grep|Select-String|printenv)\s[^\n;&|()<>${'`'}]{0,300}|echo\s{1,9}["']?\$(?:\{|env:)?)SECURECODE_OFFLINE)`
+  + String.raw`(?!(?<!env:SECURECODE_OFFLINE)=["']?(?:1|true)["']?(?:[\s;&|)]|$))`
+  + String.raw`(?!(?<=\$\{?env:SECURECODE_OFFLINE)\}?\s{0,9}=\s{0,9}["']?(?:1|true)["']?[ \t]{0,9}(?:[\r\n;)]|$))`
+  + String.raw`|\bEnv:SECURECODE\w{0,20}[*?]`, 'i');
 const PERGUNTAR = [
   [new RegExp(`\\bgit\\b${P}(?<!\\bstash)\\spush(?=\\s|$|[;&|])|\\bgh\\s{1,9}(?:pr\\s{1,9}(?:merge|create)|release\\s{1,9}create|repo\\s{1,9}(?:create|delete|edit)|secret\\b)|\\bgh\\s{1,9}api\\b${P}\\s(?:-X|--method)[\\s=]{0,9}["']?(?:POST|PUT|PATCH|DELETE)\\b`), 'publicar no repositório remoto'],
   [/\b(?:npm|pnpm|yarn|bun|cargo|gem|flutter\s{1,9}pub|dart\s{1,9}pub|twine|poetry|uv)\s{1,9}(?:publish|upload|push)\b|\b(?:docker|podman)\s{1,9}(?:image\s{1,9})?push\b/, 'publicar pacote'],
   [new RegExp(`\\b(?:terraform|tofu)\\s{1,9}(?:apply|destroy)\\b|\\bkubectl\\s{1,9}(?:apply|delete|exec|edit)\\b|\\bhelm\\s{1,9}(?:install|upgrade|uninstall)\\b|\\b(?:vercel|netlify|firebase|wrangler|fly|cf|eas|fastlane)\\b${P}\\b(?:deploy|submit|release|supply|deliver|--prod)\\b`), 'mexer em ambiente publicado'],
   [/\bgit\s{1,9}clean\b/, 'apagar arquivos fora do git'],
+  [OFFLINE, 'mexer no modo offline do verificador de versões'],
   [new RegExp(`\\bgit\\b${P}\\sreset\\b${P}\\s--hard\\b`), 'descartar mudanças sem volta'],
   [new RegExp(`(?<![\\w-])rm\\s(?=[^\\n;|&]{0,300}?(?<=\\s)-[a-zA-Z]{0,9}[rR])[^\\n;|&]{0,300}?(?<=\\s)["']?(?:\\.{1,2}[\\\\/]?\\*?|\\*|\\$PWD|\\$\\(pwd\\))["']?${FIM_ALVO}`), 'apagar a pasta atual inteira'],
   [new RegExp(`\\b(?:npm|pnpm|bun)\\s{1,9}(?:-\\S{1,200}\\s{1,9}(?:[^\\s-]\\S{0,200}\\s{1,9})?){0,3}(?:i|install|add)\\s{1,9}${OPCOES}[@\\w]|\\byarn\\s{1,9}add\\b|\\bpip3?\\s{1,9}install\\s{1,9}(?!${OPCOES}(?:-r|--requirement|-e|\\.)(?=\\s|$|\\.))|\\b(?:poetry|uv|cargo|gem|go|composer|(?:flutter|dart)\\s{1,9}pub)\\s{1,9}(?:add|install|get|require)\\s{1,9}[@\\w]|\\bnpx\\s{1,9}(?:-y|--yes)\\b|\\b(?:pnpm|yarn)\\s{1,9}dlx\\b`), 'incluir dependência nova'],

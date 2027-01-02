@@ -20,6 +20,7 @@ const CASOS = {
     'cat .env', 'type .env.local', 'Get-Content .\\.env', 'cat app/.env', 'cp .env /tmp/x', 'git add -f .env', 'cat ~/.ssh/id_rsa', 'base64 < .env', 'cat chave.pem', 'echo A=1 > .env',
   ],
   perguntar: [
+    'SECURECODE_OFFLINE=0 node a.js', 'SECURECODE_OFFLINE= node a.js', 'unset SECURECODE_OFFLINE', 'env -u SECURECODE_OFFLINE node a.js', "$env:SECURECODE_OFFLINE=''", 'Remove-Item Env:SECURECODE_OFFLINE', 'SECURECODE_OFFLINE=1 SECURECODE_OFFLINE= node a.js', 'set SECURECODE_OFFLINE=10', 'export SECURECODE_OFFLINE= 1; node a.js', '$env:SECURECODE_OFFLINE = 1 -1; node a.js', '$env:SECURECODE_OFFLINE=1 -1', '$env:SECURECODE_OFFLINE = 1 | % { 0 }', 'Clear-Item Env:SECURECODE_*', 'grep a b; unset SECURECODE_OFFLINE', 'echo SECURECODE_OFFLINE=0 >> perfil',
     'gh api -X PUT repos/a/b/pulls/1/merge', 'docker push a/b', 'npx -y pacote-novo', 'pnpm dlx x', 'npm --prefix app install lodash', 'git reset --hard HEAD~5', 'rm -rf .', 'rm -rf ./*',
     'git push', 'git -C x push origin main', 'gh pr merge 1', 'npm publish', 'npm install lodash', 'npm i -D @types/node', 'pnpm add x', 'yarn add x',
     'pip install flask', 'uv add flask', 'flutter pub add http', 'terraform apply', 'git clean -fdx', 'kubectl delete pod x', 'vercel deploy --prod', 'go get example.com/x',
@@ -32,6 +33,7 @@ const CASOS = {
     'rm -rf .securecode', 'rm -rf .securecode;ls', 'rm -rf .claude/skills/verificar-asvs', '(rm -rf .securecode)', 'rm -rf .claude', 'mv .codex .codex-old', 'rm -rf .codex/*', 'rm -rf .github/workflows', 'rm -rf .claude/rules', 'rm -rf .agents/skills', 'cd .github/workflows && rm securecode.yml', 'rm -rf .github', 'cd .claude && echo {} > settings.json', 'echo x > .git/hooks/pre-commit', 'echo {} > .securecode/config.json', "sed -i 's/a/b/' .claude/settings.json", 'Remove-Item .codex\\hooks.json', 'git checkout x -- .githooks/pre-commit',
   ],
   livre: [
+    'SECURECODE_OFFLINE=1 node a.js', "$env:SECURECODE_OFFLINE='1'; node a.js", 'export SECURECODE_OFFLINE=1', 'set SECURECODE_OFFLINE=1&& node a.js', '(export SECURECODE_OFFLINE=1)', 'SECURECODE_OFFLINE=true node a.js', '$env:SECURECODE_OFFLINE = "1"', 'echo $SECURECODE_OFFLINE', 'echo $env:SECURECODE_OFFLINE', 'printenv SECURECODE_OFFLINE', 'grep -rn SECURECODE_OFFLINE README.md | head', 'cd app && git grep SECURECODE_OFFLINE',
     'cd .claude/worktrees/x && npm test', 'cd C:/p/.claude/worktrees/feat && npm test', 'grep -o hook .claude/settings.json', 'rg -o x .securecode/guard/regras.mjs',
     "cat > src/a.ts <<'EOF'\nconst { DB } = c.env;\nEOF", 'python -c "print(settings.env)"', 'node -e "console.log(cfg.env)"', 'docker run --rm alpine grep -r nameserver /etc', 'docker run --rm img cp -r /src /', 'docker run --rm -v $PWD:/app img grep -r foo .',
     'git --no-pager diff .securecode', "awk '{print}' .claude/settings.json", 'node C:/p/.securecode/guard/varrer.mjs --tudo', 'RES=$(node .securecode/guard/varrer.mjs --tudo)', 'curl localhost:4000 && iex -S mix', 'cd .github/workflows && ls', 'cd projeto.git && make',

@@ -366,5 +366,5 @@ test('versoes: manifesto que não é lido deixa incompleto, mesmo com outro conf
   assert.match(r.erro, /incompleta/);
   aceitar(p, 'go.mod', 'app/');
   r = rodar(p, 'versoes', '--sem-snyk');
-  assert.deepEqual([r.status, r.resultado.estado, r.resultado.aceitos], [0, 'nao-se-aplica', 2]);
+  assert.deepEqual([r.status, r.resultado.estado, r.resultado.aceitos], [0, 'lacunas-aceitas', 2]);
 });

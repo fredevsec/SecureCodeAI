@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Confere as dependências diretas no Snyk e na OSV e indica a versão mais nova sem falha conhecida. As indiretas são conferidas na OSV. Não altera nada.
 // Único programa do kit que usa a rede. Só saem nome e versão de pacote público, e só para os endereços de HOSTS.
+// Com o modo offline ligado, nada sai: o que dependia de consulta fica como não conferido.
 // Saída 0: nada que bloqueie. 1: há versão com falha conhecida, retirada ou não fixada. 2: a conferência não pôde ser feita, ou ficou incompleta.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { RAIZ, acharPrograma, barras, chamadoDireto, lerConfig, nomeLimpo } from './motor.mjs';
 import { NOMES, VERSAO, dependencias, normalPypi } from './pacotes.mjs';
-import { fechar, marcarAceites, mostrarPulados, mostrarResultado } from './resultado.mjs';
+import { aceitar, fechar, marcarAceites, mostrarPulados, mostrarResultado } from './resultado.mjs';
 
 const SNYK = { us: 'api.snyk.io', us2: 'api.us.snyk.io', eu: 'api.eu.snyk.io', au: 'api.au.snyk.io' };
 const HOSTS = new Set(['registry.npmjs.org', 'pypi.org', 'index.crates.io', 'api.osv.dev', ...Object.values(SNYK)]);
@@ -50,9 +51,13 @@ const estavel = (v, eco) => partes(v, eco)?.previa === false;
 export const linha = (v, eco = 'npm') => { const p = partes(v, eco); if (!p) return v; const [a, b = 0] = p.n; return `${p.epoca}!${a === 0 ? `0.${b}` : a}`; };
 
 // ---------- rede
+// Liga pela configuração do projeto, pela variável da máquina ou pela opção. Uma não desliga a outra, e valor estranho liga.
+let semRede = false;
+export const offline = (config, ambiente = process.env) => config.offline === true || !['', '0'].includes((ambiente.SECURECODE_OFFLINE ?? '').trim());
 export async function buscarNaRede(url, { corpo, cabecalhos = {}, metodo } = {}) {
   const u = new URL(url);
   if (u.protocol !== 'https:' || u.port || u.username || !HOSTS.has(u.hostname)) throw new Error('endereço fora da lista permitida');
+  if (semRede || offline(lerConfig())) throw new Error('o modo offline está ligado, e nada é enviado');
   for (let tentativa = 0; ; tentativa++) {
     let r;
     try {
@@ -173,7 +178,7 @@ export function snykPelaApi(ambiente, buscar) {
     if (!Array.isArray(data)) throw new Error('o Snyk devolveu resposta incompleta');
     return data.map((d) => ({ id: String(d.id), gravidade: d.attributes?.effective_severity_level }));
   };
-  return { nome: 'API do Snyk', consultar, obrigatorio: true };
+  return { nome: 'API do Snyk', destino: `${host} (API do Snyk, com o identificador da sua organização)`, consultar, obrigatorio: true };
 }
 
 // Programa do Snyk já autenticado (serve no plano gratuito). Só npm. Roda em pasta vazia, para o projeto não influir.
@@ -205,7 +210,7 @@ export function snykPeloPrograma(raiz) {
       if (fila.length) fila.shift()(); else livres++;
     }
   };
-  const fonte = { nome: 'programa snyk', consultar, obrigatorio: false };
+  const fonte = { nome: 'programa snyk', destino: `serviço do Snyk, pelo programa instalado (até ${MAX_CLI} consultas)`, consultar, obrigatorio: false };
   return fonte;
 }
 
@@ -301,6 +306,33 @@ export async function conferirIndiretas(indiretas, { buscar = buscarNaRede, agor
   return [...sumidas, ...resultados.map((r) => ({ ...r, indireta: true }))];
 }
 
+// ---------- sem rede
+// Os nomes que sairiam, e para onde. Serve para a pessoa decidir antes de autorizar.
+// As versões mais novas só são conhecidas com a rede, então a saída avisa que elas também seriam consultadas.
+export function prever(itens, indiretas, snyk) {
+  const destinos = new Map(), seFalha = new Map();
+  const por = (destino, i, versao = i.versao, mapa = destinos) => { if (!mapa.has(destino)) mapa.set(destino, new Set()); mapa.get(destino).add(`${i.eco}:${i.nome}${versao ? `@${versao}` : ''}`); };
+  const registro = { npm: 'registry.npmjs.org', pypi: 'pypi.org', cargo: 'index.crates.io' };
+  for (const i of itens) {
+    por(registro[i.eco], i, null);
+    por('api.osv.dev', i);
+    if (snyk && (snyk.obrigatorio || i.eco === 'npm')) por(snyk.destino, i);
+  }
+  for (const i of indiretas) {
+    por(registro[i.eco], i, null, i.confirmar ? destinos : seFalha);
+    por('api.osv.dev', i);
+  }
+  for (const [destino, nomes] of seFalha) for (const n of nomes) if (destinos.get(destino)?.has(n)) nomes.delete(n);
+  const lista = (mapa, extra) => [...mapa].filter(([, nomes]) => nomes.size).map(([destino, nomes]) => ({ destino, ...extra, nomes: [...nomes].sort() }));
+  return [...lista(destinos), ...lista(seFalha, { condicao: 'só se a OSV apontar falha' })];
+}
+// Uma lacuna por arquivo: a pessoa aceita a que outro verificador já cobre. "ignorar" não vale aqui, porque o pacote seria consultado do mesmo jeito.
+export function semConsulta(itens, indiretas) {
+  const conta = new Map();
+  for (const i of [...itens.filter((x) => x.versao || x.onde.includes('consulta')), ...indiretas]) for (const o of i.onde.includes('consulta') ? [`${i.eco}:${i.nome}`] : i.onde) conta.set(o, (conta.get(o) ?? 0) + 1);
+  return [...conta].map(([arquivo, n]) => ({ arquivo, motivo: `${n} pacote(s) sem consulta às bases de falhas, porque nada foi enviado`, falta: true }));
+}
+
 // ---------- saída
 const comando = (i, versao) => ({
   npm: { npm: `npm install --save-exact --ignore-scripts ${i.nome}@${versao}`, pnpm: `pnpm add --save-exact --ignore-scripts ${i.nome}@${versao}`, yarn: `yarn add --exact ${i.nome}@${versao}` }[i.gerente ?? 'npm'],
@@ -362,36 +394,43 @@ function doArgumento(t) {
 
 async function principal(args) {
   const opcoes = args.filter((a) => a.startsWith('--')), pedidos = args.filter((a) => !a.startsWith('--'));
-  const ruim = opcoes.find((o) => !['--json', '--sem-snyk', '--so-diretas'].includes(o));
-  if (ruim) throw new Error(`opção desconhecida: ${nomeLimpo(ruim)}. Use --json, --sem-snyk ou --so-diretas`);
+  const ruim = opcoes.find((o) => !['--json', '--sem-snyk', '--so-diretas', '--offline', '--prever'].includes(o));
+  if (ruim) throw new Error(`opção desconhecida: ${nomeLimpo(ruim)}. Use --json, --sem-snyk, --so-diretas, --offline ou --prever`);
   const config = lerConfig(), { pacotesPrivados = [] } = config;
+  const desligada = offline(config) || opcoes.includes('--offline'), soPrever = opcoes.includes('--prever');
+  semRede = desligada || soPrever;
   const { itens, indiretas, fora, faltas: todas, ilegiveis } = pedidos.length ? { itens: pedidos.map(doArgumento), indiretas: [], fora: [], faltas: [], ilegiveis: [] } : dependencias(RAIZ, config);
   const interno = pedidos.length && itens.find((i) => pacotesPrivados.some((p) => i.nome.startsWith(i.eco === 'pypi' ? normalPypi(p) : p)));
   if (interno) throw new Error(`${interno.nome} está marcado como interno e não será consultado`);
-  const snyk = opcoes.includes('--sem-snyk') ? null : snykPelaApi(process.env, buscarNaRede) ?? snykPeloPrograma(RAIZ);
-  const { resultados, avisos, snyk: uso } = await conferir(itens, { snyk });
-  const soDiretas = opcoes.includes('--so-diretas');
-  const ruins = soDiretas ? [] : await conferirIndiretas(indiretas);
+  const snyk = opcoes.includes('--sem-snyk') || (desligada && !soPrever) ? null : snykPelaApi(process.env, buscarNaRede) ?? snykPeloPrograma(RAIZ);
+  const soDiretas = opcoes.includes('--so-diretas'), vao = soDiretas ? [] : indiretas;
+  const { resultados, avisos, snyk: uso } = semRede ? { resultados: itens.map((i) => ({ ...i, estado: i.versao ? 'nao-consultada' : 'sem-versao' })), avisos: [], snyk: null } : await conferir(itens, { snyk });
+  const ruins = semRede ? [] : await conferirIndiretas(vao);
+  const previsao = soPrever ? prever(itens, vao, snyk) : undefined;
   if (soDiretas && indiretas.length) avisos.push(`${indiretas.length} dependência(s) indireta(s) não conferida(s), a pedido`);
   const bloqueia = resultados.filter((r) => TITULO[r.estado] === 'BLOQUEIA').length + ruins.length;
   const soltas = pedidos.length ? 0 : resultados.filter((r) => r.estado === 'sem-versao').length;
   const lacunas = marcarAceites(todas, config);
+  if (semRede) lacunas.push(...(pedidos.length ? semConsulta(itens, vao) : aceitar(semConsulta(itens, vao), config)));
   const resultado = fechar({
-    raiz: RAIZ, programa: 'versoes', modo: pedidos.length ? 'consulta' : soDiretas ? 'so-diretas' : 'tudo', conferidos: itens.length + (soDiretas ? 0 : indiretas.length), bloqueios: bloqueia + soltas,
+    raiz: RAIZ, programa: 'versoes', modo: `${pedidos.length ? 'consulta' : soDiretas ? 'so-diretas' : 'tudo'}${soPrever ? ', só previsão' : desligada ? ', offline' : ''}`, conferidos: semRede ? 0 : itens.length + vao.length, bloqueios: bloqueia + soltas,
     faltas: ilegiveis.length + lacunas.filter((l) => l.falta).length + (!itens.length && fora.length ? 1 : 0), aceitos: lacunas.filter((l) => l.aceito).length,
   });
-  if (opcoes.includes('--json')) console.log(JSON.stringify({ resultado, lacunas, resultados, indiretas: { conferidas: soDiretas ? 0 : indiretas.length, comFalha: ruins }, avisos, fora, ilegiveis, snyk: uso }, null, 2));
+  if (opcoes.includes('--json')) console.log(JSON.stringify({ resultado, previsao, lacunas, resultados, indiretas: { conferidas: semRede ? 0 : vao.length, comFalha: ruins }, avisos, fora, ilegiveis, snyk: uso }, null, 2));
   else {
     const ordem = Object.keys(TITULO);
-    for (const r of resultados.toSorted((a, b) => ordem.indexOf(a.estado) - ordem.indexOf(b.estado))) if (r.estado !== 'ok' || pedidos.length) console.log(nomeLimpoEmLinhas(formatarItem(r)));
+    for (const { destino, condicao, nomes } of previsao ?? []) console.log(`Iria para ${destino}${condicao ? `, ${condicao}` : ''}: ${nomes.length} nome(s)\n${nomes.map((n) => `  ${nomeLimpo(n)}`).join('\n')}`);
+    if (previsao?.length) console.log('As versões mais novas desses mesmos pacotes também seriam consultadas. Sem a rede não dá para saber quais.');
+    for (const r of resultados.filter((x) => TITULO[x.estado]).toSorted((a, b) => ordem.indexOf(a.estado) - ordem.indexOf(b.estado))) if (r.estado !== 'ok' || pedidos.length) console.log(nomeLimpoEmLinhas(formatarItem(r)));
     for (const r of ruins) console.log(nomeLimpoEmLinhas(formatarIndireta(r)));
     for (const f of fora) console.log(`Não consultado: ${nomeLimpo(f)}`);
     mostrarPulados(lacunas);
     for (const f of ilegiveis) console.log(`NÃO ENTENDI: ${nomeLimpo(f)}`);
     for (const a of avisos) console.log(`AVISO: ${nomeLimpo(a)}`);
-    if (!snyk && !opcoes.includes('--sem-snyk')) console.log('AVISO: Snyk não configurado. Só a OSV foi consultada.');
-    console.log(`\nSecureCode: ${resultados.length} dependência(s) direta(s) e ${soDiretas ? 0 : indiretas.length} indireta(s) conferida(s), ${bloqueia} bloqueio(s), ${soltas} sem versão fixa, ${resultados.filter((r) => r.estado === 'atrasada').length} atrasada(s). Fontes: OSV${uso ? ` e ${uso.nome} (${uso.consultados} consulta(s))` : ''}.`);
-    console.log('Indireta é conferida só na OSV, e só quando há arquivo de trava. Falha recente pode não estar em nenhuma base: confira o aviso oficial do projeto.');
+    if (!semRede && !snyk && !opcoes.includes('--sem-snyk')) console.log('AVISO: Snyk não configurado. Só a OSV foi consultada.');
+    if (semRede) console.log(`\nSecureCode: ${soPrever ? 'só previsão' : 'modo offline'}. Nada saiu do computador, e nenhuma falha conhecida foi procurada. ${itens.length} dependência(s) direta(s) e ${vao.length} indireta(s) sem consulta, ${soltas} sem versão fixa.`);
+    else console.log(`\nSecureCode: ${resultados.length} dependência(s) direta(s) e ${soDiretas ? 0 : indiretas.length} indireta(s) conferida(s), ${bloqueia} bloqueio(s), ${soltas} sem versão fixa, ${resultados.filter((r) => r.estado === 'atrasada').length} atrasada(s). Fontes: OSV${uso ? ` e ${uso.nome} (${uso.consultados} consulta(s))` : ''}.`);
+    if (!semRede) console.log('Indireta é conferida só na OSV, e só quando há arquivo de trava. Falha recente pode não estar em nenhuma base: confira o aviso oficial do projeto.');
     mostrarResultado(resultado);
   }
   if (resultado.faltas) console.error('SecureCode: a conferência ficou incompleta. Não conte como aprovada.');
