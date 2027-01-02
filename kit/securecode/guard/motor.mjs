@@ -72,7 +72,7 @@ export function lerConfig(raiz = RAIZ) {
   const arquivo = path.join(raiz, '.securecode', 'config.json');
   if (!fs.existsSync(arquivo)) return { ignorar: [] };
   const config = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
-  const estranha = Object.keys(config ?? {}).find((k) => !['ignorar', 'pacotesPrivados', 'naoConferido'].includes(k));
+  const estranha = Object.keys(config ?? {}).find((k) => !['ignorar', 'pacotesPrivados', 'naoConferido', 'offline'].includes(k));
   if (estranha !== undefined) throw new Error(`.securecode/config.json: não conheço "${nomeLimpo(estranha).slice(0, 60)}"`);
   if (!Array.isArray(config.ignorar) || config.ignorar.some((p) => typeof p !== 'string' || !p.trim() || p === '/' || p === '.')) {
     throw new Error('.securecode/config.json: "ignorar" precisa ser uma lista de pastas ou arquivos');
@@ -80,6 +80,7 @@ export function lerConfig(raiz = RAIZ) {
   if (config.pacotesPrivados !== undefined && (!Array.isArray(config.pacotesPrivados) || config.pacotesPrivados.some((p) => typeof p !== 'string' || !p.trim()))) {
     throw new Error('.securecode/config.json: "pacotesPrivados" precisa ser uma lista de nomes ou escopos');
   }
+  if (config.offline !== undefined && typeof config.offline !== 'boolean') throw new Error('.securecode/config.json: "offline" precisa ser true ou false, sem aspas');
   if (config.naoConferido !== undefined && (!Array.isArray(config.naoConferido) || config.naoConferido.some((e) => !e || Object.keys(e).sort().join() !== 'caminho,motivo' || typeof e.caminho !== 'string' || !/^(?:\*\.\w[\w.-]*|[^*\s/.][^*]*|\.[^*/.\s][^*]*)$/.test(e.caminho) || typeof e.motivo !== 'string' || e.motivo.trim().length < 10))) {
     throw new Error('.securecode/config.json: "naoConferido" precisa ser uma lista de { "caminho", "motivo" }. O caminho é um arquivo, uma pasta terminada em "/" ou "*.ext", e o motivo tem 10 letras ou mais');
   }

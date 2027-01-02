@@ -153,6 +153,18 @@ Sem nenhum dos dois, vale a OSV, e a saída avisa. No GitHub, crie os segredos `
 
 Saem do computador só nome e versão de pacote público. Pacote de registro privado é pulado quando o projeto mostra isso na configuração do gerenciador, no manifesto ou no arquivo de trava. Quando a trava não prova que o pacote é público (pnpm, yarn 2 em diante, pdm, poetry, Pipenv, nome com escopo do npm e entrada sem endereço), o nome passa antes pelo registro oficial, e só segue para a OSV se existir lá. Para o nome não sair de jeito nenhum, liste o escopo em `.securecode/config.json`: `"pacotesPrivados": ["@empresa/"]`.
 
+**Modo offline.** Para nada sair, ligue um destes. Um não desliga o outro:
+
+| Como | Vale para |
+|---|---|
+| `"offline": true` em `.securecode/config.json` | Todo mundo do projeto, e também o trabalho `versoes` no GitHub |
+| `SECURECODE_OFFLINE=1` no ambiente | Só esta máquina |
+| `--offline` | Só esta vez |
+
+Sem a consulta, nenhuma falha conhecida é procurada. Por isso a saída é 2, com uma linha por arquivo de dependências. Se outro verificador já cobre o arquivo, registre em `naoConferido`, com motivo. O programa ainda bloqueia dependência sem versão fixa. Para decidir antes de liberar, `--prever` lista cada nome e para onde ele iria, sem enviar nada. As versões mais novas dos mesmos pacotes também seriam consultadas, e sem a rede não dá para listar quais.
+
+O modo offline vale para este programa. `npm install`, `npm audit` e o OSV-Scanner do fluxo do GitHub continuam falando com os serviços deles.
+
 As indiretas com falha também bloqueiam, com a versão limpa e o comando para achar quem as trouxe. `--so-diretas` deixa as indiretas de fora, e a saída avisa.
 
 ### Trivy, Checkov, CodeQL, ZAP e SBOM
