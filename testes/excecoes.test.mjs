@@ -74,7 +74,7 @@ test('o que está fora da linha também derruba a exceção', () => {
       ['a.js', 'https.request({ host: FIXO,\n  rejectUnauthorized: false });'], ['a.js', 'el.x = FIXO +\n  eval(b);'], ['a.js', 'el.x = FIXO + // nota;\n  eval(b);'], ['a.js', 'el.x = FIXO\n  // nota\n  || eval(b);'],
       ['a.php', '<?php\ncurl_setopt_array($c, [CURLOPT_URL => FIXO,\n  CURLOPT_SSL_VERIFYPEER => false]);'], ['a.go', 'abrir(FIXO,\n  &tls.Config{InsecureSkipVerify: true})'], ['a.go', 'c := FIXO +\n  f(&tls.Config{InsecureSkipVerify: true})'],
       ['a.js', '// uma ` solta\nconst t = `\n eval(${eval(a)});\n ${FIXO}`;'],
-      ['a.js', 'const o = { host: FIXO, tls: {\n  rejectUnauthorized: false } };'], ['a.go', 'c := &Cfg{Host: FIXO, TLS: &tls.Config{\n\tInsecureSkipVerify: true}}'], ['a.go', 'c := Cfg{H: &tls.Config{InsecureSkipVerify: true}, O: Opts{\n\tKey: FIXO,\n}}'],
+      ['a.js', 'const o = { host: FIXO, tls: {\n  rejectUnauthorized: false } };'], ['a.go', 'c := &Cfg{Host: FIXO, TLS: &tls.Config{\n\tInsecureSkipVerify: true}}'], ['a.go', 'c := Cfg{H: &tls.Config{InsecureSkipVerify: true}, O: Opts{\n\tKey: FIXO,\n}}'], ['a.go', 'return &tls.Config{InsecureSkipVerify: true}, Opts{\n\tFIXO,\n}'], ['a.go', 'return md5.New(), Opts{\n\tFIXO,\n}'],
       ['a.js', 'eval(() => { x();\n}, FIXO);'],
     ].map(([n, c]) => [n, `${c}\n`, 'FIXO', 'req.body.x']),
     ['n.ipynb', JSON.stringify({ cells: [{ cell_type: 'code', source: ['eval(\n', '  A\n', ')\n'] }] }), '  A', '  input()'],
@@ -234,6 +234,9 @@ test('corrigir um achado antigo não esconde a queda da exceção de outro', (t)
     ['eval(\n  T\n);\neval(b);\n', 'eval(\n  req.body.x\n);\nok();\n', 1],
     ['eval(a)\neval(b)\n', 'eval(a)\nok()\n', 1],
     ['eval(\n  T\n);\neval(\n  X\n);\n', 'eval(\n  req.body.x\n);\nok();\n', 1],
+    // Bloco copiado e colado: o texto do aprovado e o do antigo são iguais.
+    ['function f() {\neval(a);\nx();\ny();\n}\nfunction g() {\neval(a);\nx();\ny();\n}\n', 'function f() {\neval(a);\nx();\ny();\n}\nfunction g() {\nok();\nx();\ny();\n}\n', 2],
+    ['eval(\n1,\n2,\n3,\n4,\nT\n);\neval(\n1,\n2,\n3,\n4,\nX\n);\n', 'eval(\n1,\n2,\n3,\n4,\nreq.body.x\n);\nok();\n', 1],
   ].entries()) {
     por(p, '.securecode/config.json', '{"ignorar":[]}');
     por(p, 'a.js', antes);
@@ -252,11 +255,16 @@ test('corrigir um achado antigo não esconde a queda da exceção de outro', (t)
   }
 });
 
-test('em Python o recuo conta no arquivo inteiro', () => {
-  const t = 'if ok:\n    os.system(a) # x\n';
-  const e = achar(t, 'a.py').map((a) => para(a));
-  assert.ok(e.length);
-  assert.equal(abertos(t.replace('    os', 'os'), e, 'a.py').length, e.length);
+test('em Python o recuo conta, na linha e no arquivo inteiro', () => {
+  for (const [fim, alcance] of [['', 'linha'], [' # x', 'arquivo']]) {
+    const t = `if ok:\n    y()\n    os.system(a)${fim}\n`;
+    const a = achar(t, 'a.py');
+    assert.deepEqual(a.map((x) => x.alcance), [alcance]);
+    assert.deepEqual(abertos(t, a.map((x) => para(x)), 'a.py'), []);
+    assert.deepEqual(abertos(t.replace('    os', 'os'), a.map((x) => para(x)), 'a.py'), [3]);
+  }
+  const js = achar('if (x) {\n  eval(a);\n}\n').map((x) => para(x));
+  assert.deepEqual(abertos('if (x) {\n      eval(a);\n}\n', js), []);
 });
 
 test('arquivo do kit instalado inclui o registro', (t) => {

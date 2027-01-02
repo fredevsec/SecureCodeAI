@@ -57,7 +57,7 @@ function fechada(linha, ext) {
   let t = linha.replace(FECHADO, 'T').trim();
   if (/["'`\\/#]|<<|<!--|\?>/.test(t) || /^[.+*%&|?:,<>=()[\]-]/.test(t)) return false;
   if (!POR_LINHA.has(ext)) { if (!t.endsWith(';')) return false; } else if (!FIM_DE_LINHA.test(t)) return false;
-  if (ext === 'go' && /(?:=|\{).*\{$/.test(t)) return false; // valor que continua nas linhas de baixo
+  if (ext === 'go' && /(?:=|\{|\breturn\b).*\{$/.test(t)) return false; // valor que continua nas linhas de baixo
   let aberto = 0, chaves = 0;
   for (const c of t) {
     if (c === '{') chaves++; else if (c === '}' && --chaves < 0) return false;
@@ -104,8 +104,10 @@ export function marcador(lista, ext, segredos = new Set()) {
     while (ini < fim && !lista[ini].trim()) ini++; // a busca pode começar na linha em branco de cima
     const so = ini === fim && comeca[ini] && fechada(lista[ini], ext);
     if (so ? segredos.has(ini) : segredos.size) return {};
-    if (!so) inteiro ??= resumir(lista.map((l) => (ext === 'py' ? l.trimEnd() : l.trim())).filter(Boolean)); // em Python o recuo muda o sentido
-    return { trecho: resumir([id, arquivo, lugar(ini), origem, so ? '' : inteiro]).slice(0, 16), alcance: so ? 'linha' : 'arquivo' };
+    if (!so) inteiro ??= resumir(lista.map((l) => (ext === 'py' ? l.trimEnd() : l.trim())).filter(Boolean));
+    // Em Python o recuo muda o sentido: tirar a linha de dentro do `if` derruba a exceção.
+    const recuo = ext === 'py' ? lista[ini].match(/^\s*/)[0] : '';
+    return { trecho: resumir([id, arquivo, lugar(ini), origem, so ? recuo : inteiro]).slice(0, 16), alcance: so ? 'linha' : 'arquivo' };
   };
   return { marcar, lugar };
 }
@@ -121,7 +123,9 @@ export function derrubados(achados, antes, config, arquivo, hoje = hojeUtc()) {
     const caiu = registro.some((e) => e.regra === regra && antes.some((a) => a.trecho === e.trecho) && !achados.some((a) => a.trecho === e.trecho));
     if (!venceu && !caiu) return [];
     // Tira quem já estava aberto antes, um por um. Contar não basta: corrigir um esconderia a queda de outro.
-    return venceu ? abertos : abertos.filter((a) => { const k = velhos.indexOf(a.vizinhas); if (k >= 0) velhos.splice(k, 1); return k < 0; });
+    // Texto igual ao de um que tinha exceção não sai da lista: não dá para saber qual dos dois ficou.
+    const cobertos = new Set(antes.filter((a) => a.id === regra && registro.some((e) => e.regra === regra && e.trecho === a.trecho)).map((a) => a.vizinhas));
+    return venceu ? abertos : abertos.filter((a) => { if (cobertos.has(a.vizinhas)) return true; const k = velhos.indexOf(a.vizinhas); if (k >= 0) velhos.splice(k, 1); return k < 0; });
   });
 }
 
