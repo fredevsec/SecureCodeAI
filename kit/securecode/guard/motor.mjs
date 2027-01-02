@@ -49,6 +49,9 @@ export function acharPrograma(raiz, nomes, caminhos = process.env.PATH ?? proces
 }
 
 export const barras = (p) => String(p).replace(/\\/g, '/');
+// Nome fora do UTF-8 é guardado com esta marca e os bytes crus. Para comparar com a configuração, vale o texto aproximado.
+export const ESTRANHO = '\ufffd/';
+export const paraComparar = (p) => barras(p.startsWith(ESTRANHO) ? Buffer.from(p.slice(ESTRANHO.length), 'latin1').toString('utf8') : p);
 
 export function ehArquivoSecreto(caminho) {
   const nome = path.posix.basename(barras(caminho));
@@ -69,11 +72,16 @@ export function lerConfig(raiz = RAIZ) {
   const arquivo = path.join(raiz, '.securecode', 'config.json');
   if (!fs.existsSync(arquivo)) return { ignorar: [] };
   const config = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
+  const estranha = Object.keys(config ?? {}).find((k) => !['ignorar', 'pacotesPrivados', 'naoConferido'].includes(k));
+  if (estranha !== undefined) throw new Error(`.securecode/config.json: não conheço "${nomeLimpo(estranha).slice(0, 60)}"`);
   if (!Array.isArray(config.ignorar) || config.ignorar.some((p) => typeof p !== 'string' || !p.trim() || p === '/' || p === '.')) {
     throw new Error('.securecode/config.json: "ignorar" precisa ser uma lista de pastas ou arquivos');
   }
   if (config.pacotesPrivados !== undefined && (!Array.isArray(config.pacotesPrivados) || config.pacotesPrivados.some((p) => typeof p !== 'string' || !p.trim()))) {
     throw new Error('.securecode/config.json: "pacotesPrivados" precisa ser uma lista de nomes ou escopos');
+  }
+  if (config.naoConferido !== undefined && (!Array.isArray(config.naoConferido) || config.naoConferido.some((e) => !e || Object.keys(e).sort().join() !== 'caminho,motivo' || typeof e.caminho !== 'string' || !/^(?:\*\.\w[\w.-]*|[^*\s/.][^*]*|\.[^*/.\s][^*]*)$/.test(e.caminho) || typeof e.motivo !== 'string' || e.motivo.trim().length < 10))) {
+    throw new Error('.securecode/config.json: "naoConferido" precisa ser uma lista de { "caminho", "motivo" }. O caminho é um arquivo, uma pasta terminada em "/" ou "*.ext", e o motivo tem 10 letras ou mais');
   }
   return config;
 }
@@ -81,7 +89,7 @@ export function lerConfig(raiz = RAIZ) {
 // Devolve a entrada que ignora o arquivo, ou false.
 // Pasta termina com "/". Sem barra no fim, vale só o arquivo exato.
 export function ignorado(relativo, config) {
-  const alvo = barras(relativo);
+  const alvo = paraComparar(relativo);
   if (alvo === '.securecode/guard/regras.mjs') return true; // os próprios padrões se acusariam
   return config.ignorar.find((p) => (p.endsWith('/') ? alvo.startsWith(p) : alvo === p)) ?? false;
 }
@@ -137,6 +145,16 @@ function iniciosDe(lista) {
 
 // linhas: conjunto de linhas (a partir de 1) que interessam. Sem ele, vale o arquivo todo.
 // dispensas: false desliga a dispensa. Uma lista recebe as que foram usadas.
+const nivelDe = (regra, alvo) => (regra.avisaEmTeste && TESTE.test(alvo) ? 'avisa' : regra.nivel);
+const DO_CAMINHO = REGRAS.filter((r) => r.foraDe || r.avisaEmTeste); // com a mesma extensão, só estas mudam
+// Verdadeiro se um arquivo com o primeiro nome passaria por regra que, com o segundo nome, não vale ou só avisa.
+export function maisRigido(nome, outro) {
+  const ext = extensao(nome), extOutro = extensao(outro);
+  // Sem extensão, o nome não diz a linguagem, como em LICENSE. A exceção é o nome que já é um formato, como .npmrc.
+  const sabida = ext || /^(?:(?:docker|container|jenkins)file|\.\w+rc$|\.ht(?:access|passwd)$|\.git-credentials$|(?:credentials|config)$)/i.test(path.posix.basename(nome));
+  return (ext === extOutro && sabida ? DO_CAMINHO : REGRAS).some((r) => !r.foraDe?.test(nome) && r.padroes.some((p) => (!p.ext || (sabida && p.ext.includes(ext))) && (r.foraDe?.test(outro) || (p.ext && !p.ext.includes(extOutro)) || (nivelDe(r, nome) === 'bloqueia' && nivelDe(r, outro) !== 'bloqueia'))));
+}
+
 export function analisar(caminho, texto, linhas = null, dispensas = null) {
   const ext = extensao(caminho);
   const conteudo = (/\.ipynb$/i.test(caminho) ? celulas(texto) : texto).replace(/\r\n/g, '\n');
@@ -169,7 +187,7 @@ export function analisar(caminho, texto, linhas = null, dispensas = null) {
   const alvo = barras(caminho);
   for (const regra of REGRAS) {
     if (regra.foraDe?.test(alvo)) continue;
-    const nivel = regra.avisaEmTeste && TESTE.test(alvo) ? 'avisa' : regra.nivel;
+    const nivel = nivelDe(regra, alvo);
     for (const p of regra.padroes) {
       if (p.ext && !p.ext.includes(ext)) continue;
       const re = new RegExp(p.re.source, [...new Set(`${p.re.flags}g`)].join(''));

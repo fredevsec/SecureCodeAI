@@ -16,6 +16,7 @@
 | Adulteração | O PR muda o varredor ou a lista `ignorar` para passar | No PR vale o kit da branch de destino, e a saída mostra o que foi ignorado |
 | Adulteração | O agente grava por terminal, de dentro da pasta das travas ou por ferramenta MCP | A pasta do comando é considerada, comando que cita trava pede confirmação salvo leitura conhecida, e a ferramenta MCP passa pelo hook |
 | Falso "limpo" | `nosemgrep`, `.semgrepignore` ou variável de ambiente esconde o achado do Opengrep | Os três são desligados. Só vale a dispensa do kit, com motivo, e o arquivo não lido aparece na saída |
+| Falso "limpo" | Submódulo escondido no `.gitmodules`, link em cadeia ou que troca a extensão, arquivo grande, nome fora do UTF-8 ou linguagem sem regra fica sem conferência, e o CI fica verde | O que ficou sem conferir sai com código 2. A pessoa só aceita a lacuna com motivo, em `naoConferido`, que o agente não muda sem autorização e que aparece na saída |
 | Falso "limpo" | Opengrep ausente, regra quebrada ou resultado ilegível parece aprovação | Sai com código 2, que reprova |
 | Falso "limpo" | Ficha do ASVS diz "Atende" sem base, ou some com um requisito | Prova em arquivo e linha que existem, lista completa conferida, revisão por outra pessoa ou agente |
 | Elevação de privilégio | No Windows, um `git.exe` dentro do projeto é executado no lugar do verdadeiro | A pasta atual sai da busca de programas no kit, no instalador e no hook do Codex |

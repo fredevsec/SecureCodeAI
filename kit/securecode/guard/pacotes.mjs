@@ -1,6 +1,7 @@
 // Lê as dependências diretas do projeto, as versões das travas e os pacotes indiretos que elas trazem. Não usa a rede.
-// O que não vai ser consultado aparece em `fora`, e o que não foi entendido, em `ilegiveis`. Nada some calado.
+// O que é interno ou de outra origem aparece em `fora`, o que não é lido, em `faltas`, e o que não foi entendido, em `ilegiveis`. Nada some calado.
 import fs from 'node:fs';
+import { arvore } from './arvore.mjs';
 import path from 'node:path';
 import { barras, ignorado } from './motor.mjs';
 
@@ -14,7 +15,8 @@ export const normalPypi = (nome) => nome.toLowerCase().replace(/[-_.]+/g, '-');
 const MAIOR = 50 * 1024 * 1024;
 const LINHA = 4000;
 const LIDOS = /^(?:package\.json|[\w.-]{0,80}requirements[\w.-]{0,80}\.(?:txt|in)|pyproject\.toml|Pipfile|Cargo\.toml)$/;
-const NAO_COBERTOS = /^(?:go\.mod|composer\.json|Gemfile|pom\.xml|build\.gradle(?:\.kts)?|[^/]{1,100}\.(?:csproj|fsproj)|packages\.config|pubspec\.yaml|Package\.swift|Podfile|mix\.exs|conanfile\.(?:txt|py)|environment\.ya?ml|bun\.lockb?|deno\.jsonc?)$/;
+const NAO_COBERTOS = /^(?:go\.mod|composer\.json|Gemfile|pom\.xml|build\.gradle(?:\.kts)?|[^/]{1,100}\.(?:csproj|fsproj|vbproj)|packages\.config|Directory\.Packages\.props|go\.work|gems\.rb|build\.sbt|Cartfile|pubspec\.yaml|Package\.swift|Podfile|mix\.exs|conanfile\.(?:txt|py)|environment\.ya?ml|bun\.lockb?|deno\.jsonc?)$/;
+const TRAVAS = /^(?:npm-shrinkwrap\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|(?:uv|poetry|pdm|Pipfile|Cargo)\.lock)$/;
 const TERCEIROS = new Set(['node_modules', '__pycache__', 'site-packages']);
 const GERADAS = new Set(['vendor', 'dist', 'build', 'target', 'out']);
 
@@ -255,8 +257,24 @@ function versaoNpm(trava, dir, nome, bruta) {
   return { velha: gravada !== undefined && gravada !== bruta, versao: String(e.version ?? '').replace(/^npm:.*@/, '') };
 }
 
+const ehManifesto = (n) => { const b = path.posix.basename(n); return LIDOS.test(b) || NAO_COBERTOS.test(b) || TRAVAS.test(b); };
+// Pasta que começa com ponto costuma ser cache. Só entra a que tem manifesto que o git guarda.
+function pastasComPonto(raiz) {
+  const saida = new Set();
+  if (fs.existsSync(path.join(raiz, '.git'))) for (const n of arvore(raiz, 'disco').itens.keys()) if (/(?:^|\/)\./.test(n) && ehManifesto(n)) for (let d = path.posix.dirname(n); d !== '.' && !saida.has(d); d = path.posix.dirname(d)) saida.add(d);
+  return saida;
+}
+// O que o git ignora é resto de compilação na máquina, e não parte do projeto. Dentro de outro repositório não dá para saber: fica.
+function semIgnorados(raiz, faltas) {
+  if (!faltas.length || !fs.existsSync(path.join(raiz, '.git'))) return faltas;
+  const { itens } = arvore(raiz, 'disco');
+  const manifestos = [], repos = [];
+  for (const [n, { modo }] of itens) if (n.endsWith('/') || modo === '160000') repos.push(`${n.replace(/\/$/, '')}/`); else if (ehManifesto(n)) manifestos.push(n);
+  return faltas.filter(({ arquivo: a }) => itens.has(a.replace(/\/$/, '')) || repos.some((n) => a.startsWith(n) || (a.endsWith('/') && n.startsWith(a))) || (a.endsWith('/') && manifestos.some((n) => n.startsWith(a))));
+}
+
 export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) {
-  const itens = new Map(), fora = [], ilegiveis = [], arquivos = [];
+  const itens = new Map(), fora = [], faltas = [], ilegiveis = [], arquivos = [];
   const ler = (rel) => {
     const p = path.join(raiz, rel), s = fs.lstatSync(p, { throwIfNoEntry: false });
     if (!s) return null;
@@ -283,16 +301,21 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
   };
 
   const deTerceiros = (dir, nome) => TERCEIROS.has(nome) || fs.existsSync(path.join(dir, nome, 'pyvenv.cfg'));
-  const temManifesto = (dir) => fs.readdirSync(dir, { withFileTypes: true }).some((d) => (d.isFile() ? LIDOS.test(d.name) : d.isDirectory() && !deTerceiros(dir, d.name) && temManifesto(path.join(dir, d.name))));
+  const temManifesto = (dir) => fs.readdirSync(dir, { withFileTypes: true }).some((d) => (d.isFile() ? LIDOS.test(d.name) || NAO_COBERTOS.test(d.name) : d.isDirectory() && !deTerceiros(dir, d.name) && temManifesto(path.join(dir, d.name))));
+  const travas = [], comPonto = pastasComPonto(raiz), proprios = new Set(), real = fs.realpathSync.native(raiz);
+  const fica = (p) => { const r = path.relative(real, p); return r.split(path.sep)[0] !== '..' && !path.isAbsolute(r); };
   const andar = (rel) => {
     for (const d of fs.readdirSync(path.join(raiz, rel), { withFileTypes: true })) {
       const p = path.posix.join(rel, d.name);
-      if (ignorado(d.isDirectory() ? `${p}/` : p, { ignorar })) continue;
+      if (ignorado(d.isDirectory() ? `${p}/` : p, { ignorar }) || (d.isSymbolicLink() && ignorado(`${p}/`, { ignorar }))) continue;
       if (d.isDirectory()) {
-        if (deTerceiros(path.join(raiz, rel), d.name) || d.name.startsWith('.')) continue;
-        if (GERADAS.has(d.name)) { if (temManifesto(path.join(raiz, p))) fora.push(`${p}/: pasta de código gerado ou de terceiros, com manifesto dentro`); } else if (p.split('/').length > 12) fora.push(`${p}/: pasta funda demais`); else andar(p);
-      } else if (LIDOS.test(d.name) || (/\.(?:txt|in)$/.test(d.name) && path.posix.basename(rel) === 'requirements')) arquivos.push(p);
-      else if (NAO_COBERTOS.test(d.name)) fora.push(`${p}: este tipo não é coberto. Use o verificador de dependências do CI`);
+        if (deTerceiros(path.join(raiz, rel), d.name) || (d.name.startsWith('.') && !comPonto.has(p))) continue;
+        if (GERADAS.has(d.name)) { if (temManifesto(path.join(raiz, p))) faltas.push({ arquivo: `${p}/`, motivo: 'pasta de código gerado ou de terceiros, com manifesto dentro' }); } else if (p.split('/').length > 12) faltas.push({ arquivo: `${p}/`, motivo: 'pasta funda demais' }); else andar(p);
+      } else if (d.isSymbolicLink() && !deTerceiros(path.join(raiz, rel), d.name) && !d.name.startsWith('.') && fs.statSync(path.join(raiz, p), { throwIfNoEntry: false })?.isDirectory()) {
+        if (!fica(fs.realpathSync.native(path.join(raiz, p)))) faltas.push({ arquivo: `${p}/`, motivo: 'pasta que é um link para fora do projeto' });
+      } else if (TRAVAS.test(d.name)) travas.push(p);
+      else if (LIDOS.test(d.name) || (/\.(?:txt|in)$/.test(d.name) && path.posix.basename(rel) === 'requirements')) arquivos.push(p);
+      else if (NAO_COBERTOS.test(d.name)) faltas.push({ arquivo: p, motivo: 'este tipo não é lido aqui. Use o verificador de dependências do CI ou o da linguagem' });
       else if (/^setup\.(?:py|cfg)$/.test(d.name) && /install_requires/.test(ler(p) ?? '')) ilegiveis.push(`${p}: install_requires não é lido. Mova para o pyproject.toml`);
     }
   };
@@ -452,6 +475,7 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
 
   const pyproject = (arq, dir) => {
     const t = lerToml(ler(arq)), tool = objeto(t.tool), uv = objeto(tool.uv), poetry = objeto(tool.poetry), projeto = objeto(t.project);
+    for (const n of [projeto.name, poetry.name]) if (typeof n === 'string') proprios.add(`pypi:${normalPypi(n)}`);
     const usar = python(arq, dir, { trava: travaDe(dir, ['uv.lock', 'poetry.lock', 'pdm.lock']), ...indices(dir) });
     const grupos = [projeto.dependencies, ...Object.values(objeto(projeto['optional-dependencies'])), ...Object.values(objeto(t['dependency-groups'])), uv['dev-dependencies'], ...Object.values(objeto(objeto(tool.pdm)['dev-dependencies'])), ...Object.values(objeto(objeto(tool.hatch).envs)).flatMap((e) => [objeto(e).dependencies, objeto(e)['extra-dependencies']])];
     for (const r of grupos.flatMap(lista)) if (typeof r === 'string') requisito(r, arq, usar);
@@ -478,6 +502,7 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
   const cargoTrocado = (dir) => acima(dir).some((d) => ['config.toml', 'config'].some((n) => { const c = ler(path.posix.join(d, '.cargo', n)); return c !== null && 'replace-with' in objeto(objeto(lerToml(c).source)['crates-io']); }));
   const cargo = (arq, dir) => {
     const t = lerToml(ler(arq)), trava = travaDe(dir, ['Cargo.lock']);
+    if (typeof objeto(t.package).name === 'string') proprios.add(`cargo:${t.package.name}`);
     if (trava) trava.porNome ??= Map.groupBy(lista(trava.dados.package), (p) => String(p.name));
     const trocado = cargoTrocado(dir);
     const alvos = [t, objeto(t.workspace), ...Object.values(objeto(t.target))];
@@ -516,6 +541,7 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
         if (itens.has(k)) continue;
         // Nome igual ao de um pacote do projeto não prova nada: o público com o mesmo nome precisa ser visto.
         const interno = geral || donos.some((f) => f?.(nome)) || (eco === 'pypi' && origem === 'presumida' && usos.some((d) => pulados.has(`${d}\n${nome}`))) || privados.some(([p, n]) => bruto.startsWith(p) || (eco === 'pypi' && nome.startsWith(n)));
+        if (origem === 'outra' && proprios.has(`${eco}:${nome}`)) continue; // é o próprio projeto, e não uma dependência
         if (interno || origem === 'outra') { conta.outra++; continue; }
         if (eco === 'npm' && origem === 'presumida' && doProjeto.has(nome)) { ilegiveis.push(`${nome} (${rel}): tem o nome de um pacote do projeto, e a trava não diz de onde veio. Se é interno, ponha em pacotesPrivados. Se não, mude o nome do seu`); continue; }
         if (!NOMES[eco].test(nome) || !VERSAO.test(versao ?? '')) { ilegiveis.push(`${rel}: a trava tem pacote com nome ou versão fora do padrão`); continue; }
@@ -525,5 +551,6 @@ export function dependencias(raiz, { pacotesPrivados = [], ignorar = [] } = {}) 
       if (conta.outra) fora.push(`${rel}: ${conta.outra} pacote(s) da trava são internos, embutidos ou de outra origem`);
     } catch { ilegiveis.push(`${rel}: não consegui ler os pacotes indiretos`); }
   }
-  return { itens: [...itens.values()], indiretas: [...indiretas.values()], fora: [...new Set(fora)], ilegiveis: [...new Set(ilegiveis)] };
+  for (const p of travas) if (!cache.has(p)) faltas.push({ arquivo: p, motivo: 'trava sem manifesto que a use' });
+  return { itens: [...itens.values()], indiretas: [...indiretas.values()], fora: [...new Set(fora)], faltas: semIgnorados(raiz, faltas).map((f) => ({ ...f, falta: true })), ilegiveis: [...new Set(ilegiveis)] };
 }

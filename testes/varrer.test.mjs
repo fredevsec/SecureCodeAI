@@ -169,15 +169,15 @@ test('submódulo e arquivo que o git esconde são avisados', (t) => {
   git(p, 'commit', '-qm', 'x');
   git(p, 'switch', '-qc', 'ramo');
   git(p, 'update-index', '--assume-unchanged', 'a.js');
-  assert.match(varrer(p, '--alterados').stdout, /NÃO ANALISADO\] a\.js/);
+  assert.match(varrer(p, '--alterados').stdout, /NÃO CONFERIDO\] a\.js/);
   git(p, 'update-index', '--no-assume-unchanged', 'a.js');
   git(p, 'update-index', '--skip-worktree', 'a.js');
-  assert.match(varrer(p, '--alterados').stdout, /NÃO ANALISADO\] a\.js/);
+  assert.match(varrer(p, '--alterados').stdout, /NÃO CONFERIDO\] a\.js/);
   git(p, 'update-index', '--no-skip-worktree', 'a.js');
   git(p, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},sub`);
-  assert.match(varrer(p, '--preparados').stdout, /NÃO ANALISADO\] sub/);
+  assert.match(varrer(p, '--preparados').stdout, /NÃO CONFERIDO\] sub/);
   git(p, 'commit', '-qm', 'y');
-  assert.match(varrer(p, '--base', 'main').stdout, /NÃO ANALISADO\] sub/);
+  assert.match(varrer(p, '--base', 'main').stdout, /NÃO CONFERIDO\] sub/);
 });
 
 test('chamada por atalho com links preservados também confere', (t) => {
@@ -220,5 +220,5 @@ test('byte nulo em texto reprova, e o que não foi lido é avisado', (t) => {
     assert.deepEqual(r.achados.map((a) => `${a.id} ${a.arquivo}`).sort(), ['ARQ-002 a.json', 'ARQ-002 b.sh', 'ARQ-002 c.ps1'], modo);
     assert.deepEqual(r.pulados.map((x) => x.arquivo).sort(), ['dados.bin', 'dentro/'], modo);
   }
-  assert.match(varrer(p, '--tudo').stdout, /NÃO ANALISADO\] dentro\//);
+  assert.match(varrer(p, '--tudo').stdout, /NÃO CONFERIDO\] dentro\//);
 });

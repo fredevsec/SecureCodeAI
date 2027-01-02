@@ -242,7 +242,8 @@ function aoTerminar(evento) {
   };
   const avisos = [];
   if (dispensas.length) avisos.push(`regra dispensada nas linhas novas, confira o motivo: ${resumo(dispensas.map((d) => `${d.id} em ${nomeLimpo(d.arquivo)}:${d.linha}`))}`);
-  if (pulados.length) avisos.push(`não analisado: ${resumo(pulados.map((p) => `${nomeLimpo(p.arquivo)} (${p.motivo})`))}`);
+  const faltas = pulados.filter((p) => p.falta);
+  if (faltas.length) avisos.push(`não conferido, e isso não conta como aprovado: ${resumo(faltas.map((p) => `${nomeLimpo(p.arquivo)} (${p.motivo})`))}`);
   return avisos.length ? { systemMessage: `SecureCode: ${avisos.join('. ')}.` } : null;
 }
 

@@ -1,15 +1,21 @@
 #!/usr/bin/env node
 // Análise de fluxo de dados com o Opengrep e as regras de .securecode/opengrep/. Segue a entrada de um arquivo a outro.
-// Saída 0: nada que bloqueie. 1: há bloqueio. 2: a análise não pôde rodar.
+// Saída 0: conferido e sem bloqueio. 1: há bloqueio. 2: a análise não pôde rodar, ou ficou incompleta.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { RAIZ, acharPrograma, barras, chamadoDireto, dispensada, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
+import { arvore } from './arvore.mjs';
+import { aceite, fechar, marcarAceites, mostrarPulados, mostrarResultado, naoLido, parcial } from './resultado.mjs';
 
 const REGRAS = '.securecode/opengrep';
 const ARQUIVOS = ['go.yml', 'java.yml', 'javascript.yml', 'kotlin.yml', 'php.yml', 'python.yml'];
-const SEM_REGRA = new Set(['vue', 'svelte', 'astro', 'swift', 'dart', 'cs', 'rb']);
+const SEM_REGRA = new Set(['vue', 'svelte', 'astro', 'swift', 'dart', 'cs', 'vb', 'fs', 'rb', 'rs', 'c', 'cc', 'cpp', 'h', 'hpp', 'm', 'mm', 'scala', 'groovy', 'ex', 'exs', 'erl', 'clj', 'pl', 'lua', 'sol', 'ipynb', 'jsp', 'jspx', 'aspx', 'ascx', 'cshtml', 'vbhtml', 'razor', 'erb', 'rhtml', 'cxx', 'hxx', 'hs', 'jl', 'r', 'cls', 'php5', 'php7', 'inc', 'pyw', 'es6']);
+const FORA = new Set(['sh', 'bash', 'zsh', 'ps1', 'psm1', 'bat', 'cmd', 'sql', 'html', 'ejs', 'hbs', 'pug', 'twig', 'j2']); // script e página: só as travas de texto olham
+// Lista padrão do Opengrep 2.2.0 (Semgrepignore.ml). O que ele não leu e não está aqui é falta.
+const DE_PROPOSITO = /(?:^|\/)(?:build|vendor|dist|\.env|\.tox|node_modules|\.npm|\.yarn|\.venv|_opam|_build|_cargo|tests?|testsuite)\/|(?:^|\/)(?:\.svn|\.hg|_darcs|CVS)(?:\/|$)|\.min\.js$|_test\.go$/;
+const normal = (p) => path.posix.normalize(barras(p));
 const ANALISADAS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts', 'py', 'php', 'java', 'go', 'kt', 'kts']);
 const LIMITE = 5 * 1024 * 1024;
 
@@ -81,7 +87,7 @@ export function analisarFluxo({ raiz = RAIZ, programa = acharOpengrep(raiz) } = 
   for (const r of results) {
     const id = r.extra?.metadata?.securecode;
     if (!TIPOS[id]) throw new Error(`regra sem identificação: ${nomeLimpo(r.check_id)}`);
-    const arquivo = barras(r.path);
+    const arquivo = normal(r.path);
     const linha = r.start.line;
     if (ignorado(arquivo, config) || vistos.has(`${id}:${arquivo}:${linha}`)) continue;
     vistos.add(`${id}:${arquivo}:${linha}`);
@@ -97,27 +103,37 @@ export function analisarFluxo({ raiz = RAIZ, programa = acharOpengrep(raiz) } = 
     });
   }
 
-  const lidos = new Set(paths.scanned.map(barras));
+  const lidos = new Set(paths.scanned.map(normal));
   const comErro = new Map();
-  for (const e of errors) if (e.path) comErro.set(barras(e.path), /timeout/i.test(JSON.stringify(e.type)) ? 'passou do tempo' : 'só parte foi entendida');
-  for (const [arquivo, motivo] of comErro) if (!ignorado(arquivo, config)) pulados.push({ arquivo, motivo });
-  const git = execFileSync('git', ['ls-files', '-z', '-c', '-o', '--exclude-standard'], { cwd: raiz, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  for (const e of errors) if (e.path) comErro.set(normal(e.path), /timeout/i.test(JSON.stringify(e.type)) ? 'passou do tempo' : 'só parte foi entendida');
+  for (const [arquivo, motivo] of comErro) pulados.push({ arquivo, motivo, falta: true });
   let total = 0;
-  let semRegra = 0;
-  for (const arquivo of new Set(git.split('\0'))) {
-    if (arquivo.endsWith('/')) pulados.push({ arquivo, motivo: 'é outro repositório git' });
-    if (SEM_REGRA.has(extensao(arquivo)) && !ignorado(arquivo, config)) semRegra += 1;
-    if (!ANALISADAS.has(extensao(arquivo)) || arquivo.startsWith('.securecode/')) continue;
-    const entrada = ignorado(arquivo, config);
-    if (entrada) ignorados[entrada] = (ignorados[entrada] ?? 0) + 1;
-    else if (lidos.has(arquivo)) total += 1;
-    else {
-      const info = fs.lstatSync(path.join(raiz, arquivo), { throwIfNoEntry: false });
-      if (info) pulados.push({ arquivo, motivo: info.isSymbolicLink() ? 'é um link' : info.size > LIMITE ? 'maior que 5 MB' : 'o Opengrep pula pasta de teste, de terceiro e arquivo compactado' });
+  const semRegra = new Map(), fora = new Map();
+  const ar = arvore(raiz, 'disco'), foraDoCheckout = parcial(raiz);
+  for (const arquivo of ar.itens.keys()) {
+    if (arquivo.startsWith('.securecode/')) continue;
+    const ext = /\.ipynb$/i.test(arquivo) ? 'ipynb' : extensao(arquivo);
+    const analisada = ANALISADAS.has(ext), t = ar.tipo(arquivo).tipo, entrada = ignorado(arquivo, config);
+    if (analisada && entrada) ignorados[entrada] = (ignorados[entrada] ?? 0) + 1;
+    if (entrada) continue;
+    const p = naoLido(arquivo, ar, foraDoCheckout, (a) => DE_PROPOSITO.test(a));
+    if (p) {
+      if (p.ausente) { delete p.ausente; p.falta = true; } // o Opengrep só lê o disco
+      // Apagado e fora do checkout só importam se fossem analisados. Repositório e link, sempre.
+      if (analisada || SEM_REGRA.has(ext) || t === 'repo' || t === 'link') pulados.push(p);
+      if (t !== 'arquivo') continue;
     }
+    if (FORA.has(ext)) fora.set(ext, (fora.get(ext) ?? 0) + 1);
+    if (SEM_REGRA.has(ext)) { const g = semRegra.get(ext) ?? { total: 0, faltam: 0 }; g.total += 1; if (!aceite(arquivo, config)) g.faltam += 1; semRegra.set(ext, g); }
+    if (!analisada) continue;
+    if (lidos.has(arquivo)) total += 1;
+    else if (DE_PROPOSITO.test(arquivo)) pulados.push({ arquivo, motivo: 'o Opengrep pula pasta de teste, de terceiro e arquivo compactado' });
+    else if (!comErro.has(arquivo)) pulados.push({ arquivo, motivo: ar.tipo(arquivo).tamanho > LIMITE ? 'maior que 5 MB' : 'o Opengrep não leu, e não disse por quê', falta: true });
   }
+  for (const [ext, n] of fora) pulados.push({ arquivo: `*.${ext}`, motivo: `${n} arquivo(s) de script ou página, que só as travas de texto olham` });
   achados.sort((a, b) => a.arquivo.localeCompare(b.arquivo) || a.linha - b.linha || a.id.localeCompare(b.id));
-  return { achados, pulados, dispensas, ignorados, semRegra, lidos: total };
+  for (const [ext, g] of semRegra) pulados.push({ arquivo: `*.${ext}`, motivo: `${g.total} arquivo(s) em linguagem sem regra de fluxo`, ...(g.faltam ? { falta: true } : { aceito: nomeLimpo(aceite(`*.${ext}`, config)?.motivo ?? 'arquivo a arquivo, na configuração') }) });
+  return { achados, pulados: marcarAceites(pulados, config), dispensas, ignorados, semRegra: [...semRegra.values()].reduce((n, g) => n + g.total, 0), lidos: total };
 }
 
 function principal(args) {
@@ -127,16 +143,17 @@ function principal(args) {
   }
   const r = analisarFluxo();
   const bloqueios = r.achados.filter((a) => a.nivel === 'bloqueia').length;
-  if (args.length) console.log(JSON.stringify(r, null, 2));
+  const resultado = fechar({ raiz: RAIZ, programa: 'fluxo', modo: 'tudo', conferidos: r.lidos, bloqueios, faltas: r.pulados.filter((p) => p.falta).length, aceitos: r.pulados.filter((p) => p.aceito).length });
+  if (args.length) console.log(JSON.stringify({ resultado, ...r }, null, 2));
   else {
     if (r.achados.length) console.log(formatar(r.achados));
-    for (const p of r.pulados) console.log(`[NÃO ANALISADO] ${nomeLimpo(p.arquivo)}: ${p.motivo}`);
+    mostrarPulados(r.pulados);
     for (const d of r.dispensas) console.log(`[DISPENSADO] ${d.id} ${nomeLimpo(d.arquivo)}:${d.linha}`);
     for (const [entrada, n] of Object.entries(r.ignorados)) console.log(`[IGNORADO] ${n} arquivo(s) por "${nomeLimpo(entrada)}" em .securecode/config.json`);
-    if (r.semRegra) console.log(`[NÃO ANALISADO] ${r.semRegra} arquivo(s) em linguagem sem regra de fluxo (Vue, Svelte, Astro, Swift, Dart, C# ou Ruby)`);
     console.log(`SecureCode fluxo: ${r.lidos} arquivo(s) lido(s), ${bloqueios} bloqueio(s), ${r.achados.length - bloqueios} aviso(s).`);
+    mostrarResultado(resultado);
   }
-  return bloqueios ? 1 : 0;
+  return resultado.codigo;
 }
 
 if (chamadoDireto(import.meta.url)) {
