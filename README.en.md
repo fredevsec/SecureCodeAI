@@ -59,7 +59,7 @@ node .securecode/guard/fluxo.mjs                # data flow, needs Opengrep
 node .securecode/guard/asvs.mjs --nivel 2 --capitulo V8   # read ASVS requirements
 ```
 
-Exit code 2 means the check did not run or was incomplete. It never means approved. When a block is also found, the code is 1 and the output still says the check was incomplete.
+Exit code 2 means the check did not run or was incomplete, for example because of a submodule, an oversized file or a language without rules. It never means approved. A gap you accept goes in `naoConferido`, in `.securecode/config.json`, with a reason, and stays visible in the output. When a block is also found, the code is 1 and the output still says the check was incomplete.
 
 ## Contributing and security
 

@@ -339,7 +339,7 @@ test('duas travas, trava fora da faixa e pasta env não passam caladas', (t) => 
   por(q, 'vendor/a/b/c/d/package.json', '{}');
   const d = lidas(q);
   assert.deepEqual(d.itens, ['npm:vue@3.0.0']);
-  assert.match(d.fora.join(), /vendor/);
+  assert.match(d.faltas.map((f) => f.arquivo).join(), /vendor/);
 });
 
 test('registro privado na configuração do gerenciador é respeitado', (t) => {

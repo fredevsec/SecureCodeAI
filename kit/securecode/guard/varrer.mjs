@@ -1,19 +1,14 @@
 #!/usr/bin/env node
-// Varredura do repositório. Saída 0: nada que bloqueie. 1: há bloqueio. 2: a varredura não pôde rodar.
+// Varredura do repositório. Saída 0: conferido e sem bloqueio. 1: há bloqueio. 2: a varredura não pôde rodar, ou ficou incompleta.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { RAIZ, analisar, achadoArquivoSecreto, achadoNaoLido, chamadoDireto, ehArquivoSecreto, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
 import { EXT_CODIGO, EXT_TEXTO } from './regras.mjs';
+import { arvore, git, lerArquivo, lerObjetos, listar } from './arvore.mjs';
+import { fechar, linkPulado, marcarAceites, mostrarPulados, mostrarResultado, naoLido, parcial } from './resultado.mjs';
 
-const LIMITE = 5 * 1024 * 1024;
 const MIDIA = /\.(?:png|jpe?g|gif|webp|avif|ico|icns|bmp|tiff?|pdf|woff2?|ttf|otf|eot|mp[34]|wav|ogg|webm|mov|zip|gz|tgz|jar|aar|car|riv|glb)$/i; // binário esperado
 const VAZIA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'; // árvore vazia do git
-
-function git(raiz, args, opcoes = {}) {
-  return execFileSync('git', ['-c', 'core.quotepath=off', ...args], { cwd: raiz, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], ...opcoes });
-}
-const listar = (raiz, args) => git(raiz, args).toString('utf8').split('\0').filter(Boolean);
 
 function temCommit(raiz) {
   try {
@@ -24,71 +19,52 @@ function temCommit(raiz) {
   }
 }
 
-const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--submodule=short'];
+const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--submodule=short', '--ignore-submodules=none']; // o .gitmodules do PR poderia esconder o submódulo
 
-// Arquivos mudados, com o modo e o objeto novo de cada um. Link fica de fora. Submódulo é avisado.
-function mudados(raiz, refs, pulados) {
+// Arquivos mudados, com o objeto novo de cada um. Link não é seguido: vai para os pulados, como o submódulo.
+function mudados(raiz, refs, pulados, ar) {
   const campos = listar(raiz, ['diff', '--raw', '-z', '--no-abbrev', ...DIFF, '--diff-filter=ACMT', ...refs, '--']);
   const saida = new Map();
   for (let i = 0; i + 1 < campos.length; i += 2) {
-    const [, modo, , objeto] = campos[i].split(' ');
-    if (modo.startsWith('100')) saida.set(campos[i + 1], objeto);
-    else if (modo === '160000') pulados.push({ arquivo: campos[i + 1], motivo: 'é outro repositório git' });
+    const [, modo, , objeto] = campos[i].split(' '), arquivo = campos[i + 1];
+    if (modo.startsWith('100')) saida.set(arquivo, objeto);
+    else if (modo === '120000') pulados.push(linkPulado(arquivo, ar));
+    else pulados.push({ arquivo, motivo: 'é outro repositório git', falta: true });
   }
   return saida;
 }
 
 function linhasDoTrecho(texto) {
   const linhas = new Set();
-  if (/^old mode /m.test(texto) && !/^index /m.test(texto)) return linhas; // só mudou a permissão
-  for (const m of texto.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
+  // Só \n separa linha no git. O ^ com m também pararia em \r, que pode estar no conteúdo.
+  if (/\nold mode /.test(texto) && !/\nindex /.test(texto)) return linhas; // só mudou a permissão
+  for (const m of texto.matchAll(/\n@@ -\S+ \+(\d+)(?:,(\d+))? @@/g)) {
     const total = m[2] === undefined ? 1 : Number(m[2]);
     for (let i = 0; i < total; i += 1) linhas.add(Number(m[1]) + i);
   }
   // Sem trecho não dá para saber o que mudou: vale o arquivo inteiro.
-  return /^@@ /m.test(texto) ? linhas : null;
+  return /\n@@ /.test(texto) ? linhas : null;
 }
 
 // --text: sem isso, uma linha "*.js binary" no .gitattributes esconderia a mudança.
 function linhasNovas(raiz, refs, arquivos) {
-  const rodar = (extra) => git(raiz, ['diff', '-U0', '--text', ...DIFF, '--diff-filter=ACMT', ...refs, '--', ...extra]).toString('latin1');
-  const estados = listar(raiz, ['diff', '-z', '--name-status', ...DIFF, '--diff-filter=ACMT', ...refs, '--']);
-  const nomes = estados.filter((_, i) => i % 2);
-  const trocouTipo = estados.some((e, i) => i % 2 === 0 && e === 'T'); // sai em dois blocos e desalinha
-  const partes = rodar([]).split(/^diff --git /m).slice(1);
-  if (!trocouTipo && partes.length === nomes.length) return new Map(nomes.map((n, i) => [n, linhasDoTrecho(partes[i])]));
+  const rodar = (extra) => git(raiz, ['diff', '-U0', '--text', ...DIFF, '--diff-filter=ACM', ...refs, '--', ...extra]).toString('latin1');
+  // Troca de tipo sai em dois blocos e desalinharia: fica de fora, e vale o arquivo inteiro.
+  const nomes = listar(raiz, ['diff', '-z', '--name-only', ...DIFF, '--diff-filter=ACM', ...refs, '--']);
+  const partes = `\n${rodar([])}`.split('\ndiff --git ').slice(1);
+  if (partes.length === nomes.length) return new Map(nomes.map((n, i) => [n, linhasDoTrecho(partes[i])]));
   return new Map(arquivos.map((a) => [a, linhasDoTrecho(rodar([`:(literal)${a}`]))]));
 }
 
-function lerDisco(raiz, arquivos, pulados) {
+function lerDisco(raiz, arquivos, pulados, ar) {
   const saida = new Map();
+  const foraDoCheckout = parcial(raiz), ditos = new Set(pulados.map((p) => p.arquivo));
   for (const a of arquivos) {
-    const completo = path.join(raiz, a);
-    const info = fs.lstatSync(completo, { throwIfNoEntry: false });
-    if (!info) pulados.push({ arquivo: a, motivo: 'está no git, mas não abriu no disco' });
-    if (info?.isDirectory() && !pulados.some((p) => p.arquivo === a)) pulados.push({ arquivo: a, motivo: 'é outro repositório git' });
-    if (!info?.isFile()) continue; // apagado, link ou outro repositório
-    saida.set(a, () => (info.size > LIMITE ? null : fs.readFileSync(completo)));
+    const p = naoLido(a, ar, foraDoCheckout);
+    if (p && !ditos.has(a)) pulados.push(p);
+    if (ar.tipo(a)?.tipo === 'arquivo') saida.set(a, () => lerArquivo(path.join(raiz, a), ar.tipo(a).tamanho));
   }
   return saida;
-}
-
-function lerObjetos(raiz, objetos) {
-  const lista = [...new Set(objetos.values())];
-  if (!lista.length) return new Map();
-  const pedir = (tipo, ids) => git(raiz, ['cat-file', tipo], { input: `${ids.join('\n')}\n`, stdio: ['pipe', 'pipe', 'pipe'] });
-  const cabem = pedir('--batch-check', lista).toString('utf8').trim().split('\n').map((l) => l.split(' ')).filter((l) => l[1] === 'blob' && Number(l[2]) <= LIMITE).map((l) => l[0]);
-  const dados = new Map();
-  for (let i = 0; i < cabem.length; i += 40) {
-    const bruto = pedir('--batch', cabem.slice(i, i + 40));
-    for (let pos = 0; pos < bruto.length;) {
-      const fim = bruto.indexOf(10, pos);
-      const [id, , tamanho] = bruto.subarray(pos, fim).toString('utf8').split(' ');
-      dados.set(id, bruto.subarray(fim + 1, fim + 1 + Number(tamanho)));
-      pos = fim + 2 + Number(tamanho);
-    }
-  }
-  return new Map([...objetos].map(([a, id]) => [a, () => dados.get(id) ?? null]));
 }
 
 // Devolve as leituras possíveis do texto, ou null se for binário. O PowerShell 5.1 grava UTF-16 por padrão.
@@ -99,8 +75,18 @@ function decodificar(dados) {
   return dados.subarray(0, 8000).includes(0) ? null : [dados.toString('utf8')];
 }
 
+const LFS = /^version https?:\/\/[\w.\/-]{1,100}\n(?:ext-|oid )/;
+// Mídia pode não ter byte nulo no começo: aí vale o que não é UTF-8. Nos outros, acento em latin1 não faz do texto um binário.
+function pareceBinario(amostra, midia) {
+  if (decodificar(amostra) === null) return true;
+  if (!midia) return false;
+  for (let corte = 0; corte < 4; corte += 1) try { new TextDecoder('utf-8', { fatal: true }).decode(amostra.subarray(0, amostra.length - corte)); return false; } catch { /* caractere cortado no fim */ }
+  return true;
+}
+
 // "assume-unchanged" e "skip-worktree" fazem o git esconder a mudança.
-const escondidos = (raiz) => listar(raiz, ['ls-files', '-v', '-z']).filter((l) => /^[a-z] /.test(l) || (l[0] === 'S' && fs.existsSync(path.join(raiz, l.slice(2))))).map((l) => l.slice(2));
+const marcados = (raiz) => listar(raiz, ['ls-files', '-v', '-z'], ' ');
+const escondidos = (raiz) => marcados(raiz).filter(([m, a]) => /^[a-z]$/.test(m) || (m === 'S' && fs.existsSync(path.join(raiz, a)))).map(([, a]) => a);
 
 export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
   const topo = git(raiz, ['rev-parse', '--show-prefix']).toString('utf8').trim();
@@ -115,22 +101,30 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
   let linhas = new Map();
 
   if (modo === 'tudo') {
-    leitores = lerDisco(raiz, new Set(listar(raiz, ['ls-files', '-z', '-c', '-o', '--exclude-standard'])), pulados);
+    const ar = arvore(raiz, 'disco');
+    leitores = lerDisco(raiz, ar.itens.keys(), pulados, ar);
+    // Apagado sem avisar ao git, ou com nome que este sistema não grava: vale o que está no git.
+    const ausentes = pulados.filter((p) => p.ausente).map((p) => p.arquivo), dados = lerObjetos(raiz, ausentes.map((a) => ar.itens.get(a).objeto));
+    for (const a of ausentes) leitores.set(a, () => dados.get(ar.itens.get(a).objeto) ?? null);
+    for (const p of pulados) if (p.ausente) { delete p.ausente; p.motivo = 'não está no disco. Foi lido como está no git'; }
   } else if (modo === 'alterados') {
     const refs = [cabeca()];
-    const nomes = [...mudados(raiz, refs, pulados).keys()];
+    const ar = arvore(raiz, 'disco');
+    const nomes = [...mudados(raiz, refs, pulados, ar).keys()];
     linhas = linhasNovas(raiz, refs, nomes);
-    for (const a of escondidos(raiz)) pulados.push({ arquivo: a, motivo: 'marcado para o git não ver mudança' });
-    leitores = lerDisco(raiz, new Set([...nomes, ...listar(raiz, ['ls-files', '-z', '-o', '--exclude-standard'])]), pulados);
+    for (const a of escondidos(raiz)) pulados.push({ arquivo: a, motivo: 'marcado para o git não ver mudança', falta: true });
+    leitores = lerDisco(raiz, new Set([...nomes, ...listar(raiz, ['ls-files', '-z', '-o', '--exclude-standard'])]), pulados, ar);
   } else if (modo === 'preparados' || modo === 'base') {
     let refs = ['--cached', modo === 'preparados' ? cabeca() : ''];
     if (modo === 'base') {
       if (base !== '@{upstream}' && !/^[A-Za-z0-9][\w./-]*$/.test(base ?? '')) throw new Error('referência de base inválida');
       refs = [git(raiz, ['merge-base', base, 'HEAD']).toString('utf8').trim(), 'HEAD'];
     }
-    const objetos = mudados(raiz, refs, pulados);
+    if (modo === 'preparados') for (const a of new Set(listar(raiz, ['ls-files', '-u', '-z'], '\t').map(([, n]) => n))) pulados.push({ arquivo: a, motivo: 'está em conflito', falta: true });
+    const objetos = mudados(raiz, refs, pulados, arvore(raiz, modo === 'base' ? 'HEAD' : 'indice'));
     linhas = linhasNovas(raiz, refs, [...objetos.keys()]);
-    leitores = lerObjetos(raiz, objetos);
+    const dados = lerObjetos(raiz, objetos.values());
+    leitores = new Map([...objetos].map(([a, id]) => [a, () => dados.get(id) ?? null]));
   } else {
     throw new Error(`modo desconhecido: ${modo}`);
   }
@@ -144,19 +138,25 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
     if (ehArquivoSecreto(arquivo) && !(entrada && !String(entrada).endsWith('/'))) achados.push(achadoArquivoSecreto(arquivo));
     if (entrada) continue;
     const dados = ler();
-    const textos = dados && decodificar(dados);
+    const grande = !Buffer.isBuffer(dados);
+    const textos = grande ? null : decodificar(dados);
     if (!textos) {
-      const motivo = dados ? 'parece binário' : 'maior que 5 MB';
-      const ext = extensao(arquivo);
-      if ((EXT_CODIGO.has(ext) && (dados || !/\.ipynb$/i.test(arquivo))) || (dados && EXT_TEXTO.has(ext))) achados.push(achadoNaoLido(arquivo, motivo));
-      else if (!dados || !MIDIA.test(arquivo)) pulados.push({ arquivo, motivo });
+      const motivo = !dados ? 'o git não entregou o conteúdo' : grande ? 'maior que 5 MB' : 'parece binário';
+      const ext = extensao(arquivo), midia = MIDIA.test(arquivo);
+      // O nome não basta: texto com nome de PDF continua sendo texto.
+      const binario = grande ? Boolean(dados) && !EXT_TEXTO.has(ext) && pareceBinario(dados.amostra, midia) : true;
+      if ((EXT_CODIGO.has(ext) && (!grande || !/\.ipynb$/i.test(arquivo))) || (!grande && EXT_TEXTO.has(ext))) achados.push(achadoNaoLido(arquivo, motivo));
+      else if (!binario) pulados.push({ arquivo, motivo, falta: true });
+      else if (!midia) pulados.push({ arquivo, motivo: grande ? 'parece binário, e é maior que 5 MB' : motivo });
       continue;
     }
-    lidos += 1;
+    // Sem baixar o LFS, só o ponteiro é lido. O texto dele ainda passa pelas regras: o cabeçalho pode ser falso.
+    if (LFS.test(textos[0]) && !MIDIA.test(arquivo)) pulados.push({ arquivo, motivo: 'está no Git LFS, e só o ponteiro foi lido', falta: true });
+    else lidos += 1;
     // Em UTF-16 o git conta linhas de outro jeito: vale o arquivo inteiro.
     for (const texto of textos) achados.push(...analisar(arquivo, texto, textos.length > 1 ? null : linhas.get(arquivo) ?? null, dispensas));
   }
-  return { achados, pulados, dispensas, ignorados, lidos };
+  return { achados, pulados: marcarAceites(pulados, config), dispensas, ignorados, lidos };
 }
 
 function principal(args) {
@@ -170,16 +170,18 @@ function principal(args) {
   }
   const r = varrer({ modo, base: resto[1] });
   const bloqueios = r.achados.filter((a) => a.nivel === 'bloqueia').length;
-  if (json) console.log(JSON.stringify(r, null, 2));
+  const resultado = fechar({ raiz: RAIZ, programa: 'varrer', modo: modo === 'base' ? `base ${resto[1]}` : modo, conferidos: r.lidos, bloqueios, faltas: r.pulados.filter((p) => p.falta).length, aceitos: r.pulados.filter((p) => p.aceito).length });
+  if (json) console.log(JSON.stringify({ resultado, ...r }, null, 2));
   else {
     if (r.achados.length) console.log(formatar(r.achados));
-    for (const p of r.pulados) console.log(`[NÃO ANALISADO] ${nomeLimpo(p.arquivo)}: ${p.motivo}`);
+    mostrarPulados(r.pulados);
     for (const d of r.dispensas) console.log(`[DISPENSADO] ${d.id} ${nomeLimpo(d.arquivo)}:${d.linha}`);
     for (const [entrada, n] of Object.entries(r.ignorados)) console.log(`[IGNORADO] ${n} arquivo(s) por "${nomeLimpo(entrada)}" em .securecode/config.json`);
     console.log(`SecureCode: ${r.lidos} arquivo(s) lido(s), ${bloqueios} bloqueio(s), ${r.achados.length - bloqueios} aviso(s).`);
     if (!r.lidos) console.log('Nada foi conferido. Se já houve commit, use --base <branch de destino>.');
+    mostrarResultado(resultado);
   }
-  return bloqueios ? 1 : 0;
+  return resultado.codigo;
 }
 
 if (chamadoDireto(import.meta.url)) {

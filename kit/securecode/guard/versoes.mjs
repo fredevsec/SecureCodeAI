@@ -8,6 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { RAIZ, acharPrograma, barras, chamadoDireto, lerConfig, nomeLimpo } from './motor.mjs';
 import { NOMES, VERSAO, dependencias, normalPypi } from './pacotes.mjs';
+import { fechar, marcarAceites, mostrarPulados, mostrarResultado } from './resultado.mjs';
 
 const SNYK = { us: 'api.snyk.io', us2: 'api.us.snyk.io', eu: 'api.eu.snyk.io', au: 'api.au.snyk.io' };
 const HOSTS = new Set(['registry.npmjs.org', 'pypi.org', 'index.crates.io', 'api.osv.dev', ...Object.values(SNYK)]);
@@ -364,7 +365,7 @@ async function principal(args) {
   const ruim = opcoes.find((o) => !['--json', '--sem-snyk', '--so-diretas'].includes(o));
   if (ruim) throw new Error(`opção desconhecida: ${nomeLimpo(ruim)}. Use --json, --sem-snyk ou --so-diretas`);
   const config = lerConfig(), { pacotesPrivados = [] } = config;
-  const { itens, indiretas, fora, ilegiveis } = pedidos.length ? { itens: pedidos.map(doArgumento), indiretas: [], fora: [], ilegiveis: [] } : dependencias(RAIZ, config);
+  const { itens, indiretas, fora, faltas: todas, ilegiveis } = pedidos.length ? { itens: pedidos.map(doArgumento), indiretas: [], fora: [], faltas: [], ilegiveis: [] } : dependencias(RAIZ, config);
   const interno = pedidos.length && itens.find((i) => pacotesPrivados.some((p) => i.nome.startsWith(i.eco === 'pypi' ? normalPypi(p) : p)));
   if (interno) throw new Error(`${interno.nome} está marcado como interno e não será consultado`);
   const snyk = opcoes.includes('--sem-snyk') ? null : snykPelaApi(process.env, buscarNaRede) ?? snykPeloPrograma(RAIZ);
@@ -374,21 +375,27 @@ async function principal(args) {
   if (soDiretas && indiretas.length) avisos.push(`${indiretas.length} dependência(s) indireta(s) não conferida(s), a pedido`);
   const bloqueia = resultados.filter((r) => TITULO[r.estado] === 'BLOQUEIA').length + ruins.length;
   const soltas = pedidos.length ? 0 : resultados.filter((r) => r.estado === 'sem-versao').length;
-  const incompleta = ilegiveis.length > 0 || (!itens.length && fora.length > 0);
-  if (opcoes.includes('--json')) console.log(JSON.stringify({ resultados, indiretas: { conferidas: soDiretas ? 0 : indiretas.length, comFalha: ruins }, avisos, fora, ilegiveis, snyk: uso }, null, 2));
+  const lacunas = marcarAceites(todas, config);
+  const resultado = fechar({
+    raiz: RAIZ, programa: 'versoes', modo: pedidos.length ? 'consulta' : soDiretas ? 'so-diretas' : 'tudo', conferidos: itens.length + (soDiretas ? 0 : indiretas.length), bloqueios: bloqueia + soltas,
+    faltas: ilegiveis.length + lacunas.filter((l) => l.falta).length + (!itens.length && fora.length ? 1 : 0), aceitos: lacunas.filter((l) => l.aceito).length,
+  });
+  if (opcoes.includes('--json')) console.log(JSON.stringify({ resultado, lacunas, resultados, indiretas: { conferidas: soDiretas ? 0 : indiretas.length, comFalha: ruins }, avisos, fora, ilegiveis, snyk: uso }, null, 2));
   else {
     const ordem = Object.keys(TITULO);
     for (const r of resultados.toSorted((a, b) => ordem.indexOf(a.estado) - ordem.indexOf(b.estado))) if (r.estado !== 'ok' || pedidos.length) console.log(nomeLimpoEmLinhas(formatarItem(r)));
     for (const r of ruins) console.log(nomeLimpoEmLinhas(formatarIndireta(r)));
     for (const f of fora) console.log(`Não consultado: ${nomeLimpo(f)}`);
+    mostrarPulados(lacunas);
     for (const f of ilegiveis) console.log(`NÃO ENTENDI: ${nomeLimpo(f)}`);
     for (const a of avisos) console.log(`AVISO: ${nomeLimpo(a)}`);
     if (!snyk && !opcoes.includes('--sem-snyk')) console.log('AVISO: Snyk não configurado. Só a OSV foi consultada.');
     console.log(`\nSecureCode: ${resultados.length} dependência(s) direta(s) e ${soDiretas ? 0 : indiretas.length} indireta(s) conferida(s), ${bloqueia} bloqueio(s), ${soltas} sem versão fixa, ${resultados.filter((r) => r.estado === 'atrasada').length} atrasada(s). Fontes: OSV${uso ? ` e ${uso.nome} (${uso.consultados} consulta(s))` : ''}.`);
     console.log('Indireta é conferida só na OSV, e só quando há arquivo de trava. Falha recente pode não estar em nenhuma base: confira o aviso oficial do projeto.');
+    mostrarResultado(resultado);
   }
-  if (incompleta) console.error('SecureCode: a conferência ficou incompleta. Não conte como aprovada.');
-  return bloqueia || soltas ? 1 : incompleta ? 2 : 0;
+  if (resultado.faltas) console.error('SecureCode: a conferência ficou incompleta. Não conte como aprovada.');
+  return resultado.codigo;
 }
 const nomeLimpoEmLinhas = (t) => t.split('\n').map(nomeLimpo).join('\n');
 

@@ -4,6 +4,11 @@
 
 **Pode reprovar projeto que passava:** `versoes.mjs` agora confere também as dependências indiretas do arquivo de trava. Use `--so-diretas` para o comportamento antigo.
 
+**Também pode reprovar:** o que ficou sem conferir agora sai com código 2, e não mais com 0. Vale para submódulo, link para fora, arquivo de dados com mais de 5 MB, arquivo no Git LFS que não foi baixado, código que o Opengrep deixou de ler, linguagem sem regra de fluxo, manifesto de tipo não lido e trava sem manifesto. Para aceitar a lacuna, registre em `naoConferido`, com motivo. Campo desconhecido em `config.json` virou erro.
+
+- Corrigido: submódulo com `ignore = all` no `.gitmodules`, nomes de arquivo fora do UTF-8 e texto grande com nome de mídia passavam sem aviso.
+- Resultado único em `varrer`, `fluxo` e `versoes`, com estado, commit e impressão digital do kit e da configuração no `--json`.
+
 - Conferência das indiretas na OSV, com a versão limpa e o comando para achar quem as trouxe. Trava em formato desconhecido deixa a conferência incompleta.
 - Leitura da trava 13 do pnpm e das categorias extras do Pipenv.
 - 24 guias novos de tecnologia. São 49 ao todo.

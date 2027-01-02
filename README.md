@@ -91,6 +91,24 @@ Outros modos: `--tudo`, `--preparados`, `--base main` e `--json`.
 
 **Alarme falso:** ponha na linha, ou na anterior, `securecode-ignorar REG-000: motivo`, com motivo de 10 letras ou mais. O agente precisa da sua confirmação para fazer isso no Claude, e no Codex só você faz. Para uma pasta de código de terceiros, use `ignorar` em `.securecode/config.json`, com barra no fim: `"vendor/"`. Pasta ignorada não esconde arquivo de segredo: para isso, liste o caminho exato. A saída sempre mostra o que foi ignorado e dispensado.
 
+**Resultado:** `varrer.mjs`, `fluxo.mjs` e `versoes.mjs` terminam do mesmo jeito, e `--json` traz o resultado com o commit e a impressão digital do kit e da configuração.
+
+| Saída | Quer dizer |
+|---|---|
+| 0 | Sem bloqueio no que o programa confere, ou nada a conferir. Não prova ausência de falha |
+| 1 | Há bloqueio. Se também ficou algo sem conferir, o texto e o JSON dizem os dois |
+| 2 | Não rodou, ou ficou algo sem conferir: arquivo grande demais, submódulo, link para fora ou para arquivo lido com menos regras, arquivo que ficou no Git LFS, linguagem sem regra de fluxo, dependência de tipo não lido. Nunca conta como aprovação |
+
+Quando não dá para conferir aqui e você aceita a lacuna, registre em `.securecode/config.json`. Ela continua aparecendo na saída e não dispensa regra nem segredo:
+
+```json
+{ "ignorar": [], "naoConferido": [{ "caminho": "go.mod", "motivo": "conferido pelo OSV-Scanner no CI" }] }
+```
+
+O que o programa não se propõe a ler aparece como `FORA DO ALCANCE` e não muda a saída: binário, script e página no fluxo, pasta de teste que o Opengrep pula e link para outro item já lido. Foto, fonte e outras mídias binárias não são listadas.
+
+O caminho é um arquivo, uma pasta terminada em `/` ou `*.ext`. No PR vale a configuração da branch de destino, então registre a lacuna antes, em um PR só dela.
+
 ### Guias por tecnologia
 
 Em `.securecode/guias/` há um guia curto por tecnologia, tirado da documentação e dos avisos oficiais: o que fazer, o que não fazer, um exemplo, o que muda entre versões e o link do manual. O agente lê só o da tecnologia em que vai mexer.
@@ -131,7 +149,7 @@ Lê as dependências do projeto (npm, pnpm, yarn, pip, uv, poetry, pdm, Pipenv e
 | API | Plano Enterprise. `SNYK_TOKEN` e `SNYK_ORG_ID` no ambiente, e `SNYK_REGIAO` (`us`, `us2`, `eu` ou `au`) se não for `us` | npm, PyPI e crates.io |
 | Programa `snyk` | `snyk auth` feito por você. Serve no plano gratuito e gasta a cota dele | só npm, até 40 consultas por vez |
 
-Sem nenhum dos dois, vale a OSV, e a saída avisa. No GitHub, crie os segredos `SNYK_TOKEN` e `SNYK_ORG_ID`: o trabalho roda na branch principal e toda semana, nunca no PR, para o token não ficar ao alcance de código não aprovado. Saída 0: nada que bloqueie. 1: há bloqueio. 2: a conferência não rodou ou ficou incompleta. Com bloqueio e parte incompleta, a saída é 1, e o texto avisa.
+Sem nenhum dos dois, vale a OSV, e a saída avisa. No GitHub, crie os segredos `SNYK_TOKEN` e `SNYK_ORG_ID`: o trabalho roda na branch principal e toda semana, nunca no PR, para o token não ficar ao alcance de código não aprovado. As saídas são as da tabela de resultado, acima.
 
 Saem do computador só nome e versão de pacote público. Pacote de registro privado é pulado quando o projeto mostra isso na configuração do gerenciador, no manifesto ou no arquivo de trava. Quando a trava não prova que o pacote é público (pnpm, yarn 2 em diante, pdm, poetry, Pipenv, nome com escopo do npm e entrada sem endereço), o nome passa antes pelo registro oficial, e só segue para a OSV se existir lá. Para o nome não sair de jeito nenhum, liste o escopo em `.securecode/config.json`: `"pacotesPrivados": ["@empresa/"]`.
 
@@ -179,21 +197,21 @@ No GitHub ele já roda, com versão e SHA-256 fixos. No seu computador é opcion
 node .securecode/guard/fluxo.mjs
 ```
 
-Ele confere o repositório inteiro, também no PR. Sair com código 2 quer dizer que a análise não rodou, não que passou. `AUZ-001` é só aviso: aponta registro buscado sem sinal de conferência do dono.
+Ele confere o repositório inteiro, também no PR. `AUZ-001` é só aviso: aponta registro buscado sem sinal de conferência do dono.
 
 ## Limites conhecidos
 
 - No Claude Code, a leitura de `.env` é recusada nas ferramentas de leitura e busca e nos comandos comuns. No Codex, nos comandos e nas ferramentas MCP.
 - Em ferramenta MCP, a trava procura caminho e texto pelos nomes usuais dos campos. Formato fora do comum só é conferido no fim do turno.
-- Submódulo e repositório git dentro do projeto não são lidos. A varredura avisa.
+- Submódulo e repositório git dentro do projeto não são lidos. A conferência fica incompleta até você conferir à parte e registrar a lacuna.
 - As travas olham texto. Senha só com letras, código disfarçado e falha de lógica passam por elas.
 - O fim do turno confere o que não teve commit e os commits à frente da branch principal. Commit direto na principal, sem repositório remoto, só é visto no próprio commit e no GitHub.
 - Comando de terminal é conferido por padrão de texto. A barreira real é o sandbox do agente. No Codex, prefira `workspace-write` com aprovação sob pedido.
 - No PR, a varredura usa o kit da branch de destino. O próprio fluxo em `.github/` ainda pode ser mudado pelo PR: por isso o `CODEOWNERS`.
-- Arquivo de dados com mais de 5 MB (JSON, CSV, SQL) não é lido. A varredura avisa, mas não reprova. Código desse tamanho reprova.
+- Arquivo de dados com mais de 5 MB (JSON, CSV, SQL) não é lido e deixa a conferência incompleta. Código desse tamanho reprova.
 - Se a varredura do fim do turno passar do tempo, o Claude Code segue sem ela.
-- O fluxo de dados acha caminhos que as regras conhecem. Swift, Dart, C# e Ruby ficam só com as outras camadas. Função de validação com nome próprio, e rota do Flask que mistura número e texto (`/<int:id>/<nome>`), podem gerar alarme falso, e conferência mal feita (`startsWith` ou lista consultada sem recusar) pode passar. Parâmetro de view do Django e de rota do Laravel, `?.let` do Kotlin e resposta escrita por função própria não são seguidos.
-- O Opengrep pula por padrão pasta de teste e de terceiro. O programa do kit lista o que não foi lido, mas arquivo Java com erro de sintaxe pode ser lido só em parte sem aviso.
+- O fluxo de dados acha caminhos que as regras conhecem. Vue, Svelte, Swift, Dart, C#, Ruby, Rust e outras ficam só com as outras camadas, e por isso o fluxo sai como incompleto até você registrar a lacuna. Função de validação com nome próprio, e rota do Flask que mistura número e texto (`/<int:id>/<nome>`), podem gerar alarme falso, e conferência mal feita (`startsWith` ou lista consultada sem recusar) pode passar. Parâmetro de view do Django e de rota do Laravel, `?.let` do Kotlin e resposta escrita por função própria não são seguidos.
+- O Opengrep pula por padrão pasta de teste e de terceiro. O programa do kit lista esses arquivos como fora do alcance, sem reprovar, mas arquivo Java com erro de sintaxe pode ser lido só em parte sem aviso.
 - Os guias valem para a data e as versões escritas no topo de cada um. Eles não se atualizam sozinhos e não substituem o verificador de dependências.
 - As bases de falha atrasam e divergem. Por isso `versoes.mjs` pede atualização também quando só há correção mais nova. A indireta é conferida só na OSV e só com arquivo de trava. Ele não confere Go, Java, .NET, PHP, Ruby, Swift e Dart (isso é do trabalho de dependências do CI), imagem Docker, Node.js, banco nem servidor.
 - O Semgrep do CI baixa as regras do registro dele a cada execução. O código não é enviado.
