@@ -146,15 +146,19 @@ test('marca falsa de UTF-16 não esconde o conteúdo', (t) => {
   for (const modo of [['--tudo'], ['--base', 'main']]) assert.match(varrer(p, ...modo).stdout, /2 bloqueio/);
 });
 
-test('ignorar e dispensa aparecem na saída, e pasta ignorada não esconde segredo', (t) => {
+test('ignorar e exceção aparecem na saída, e pasta ignorada não esconde segredo', (t) => {
   const p = projeto(t);
   por(p, '.securecode/config.json', '{"ignorar":["src/"]}');
   por(p, 'src/a.js', 'eval(x)\n');
   por(p, 'b.js', '// securecode-ignorar INJ-003: expressão fixa do próprio sistema\neval(x)\n');
   let r = varrer(p, '--tudo');
+  assert.equal(r.status, 1, 'comentário é pedido, não autorização');
+  const trecho = /pedido na linha, sem aprovação registrada\. Trecho ([0-9a-f]{16})/.exec(r.stdout)[1];
+  por(p, '.securecode/config.json', JSON.stringify({ ignorar: ['src/'], excecoes: [{ regra: 'INJ-003', caminho: 'b.js', trecho, motivo: 'expressão fixa do sistema', pedidoPor: 'Claude', aprovador: 'Ana', ate: new Date(Date.now() + 864e6).toISOString().slice(0, 10) }] }));
+  r = varrer(p, '--tudo');
   assert.equal(r.status, 0);
   assert.match(r.stdout, /IGNORADO\] 1 arquivo\(s\) por "src\/"/);
-  assert.match(r.stdout, /DISPENSADO\] INJ-003 b\.js:2/);
+  assert.match(r.stdout, /EXCEÇÃO\] INJ-003 b\.js:2, presa ao arquivo inteiro, até .*, aprovada por Ana/);
   por(p, 'src/.env.producao', 'A=1');
   git(p, 'add', '-f', 'src/.env.producao');
   r = varrer(p, '--tudo');

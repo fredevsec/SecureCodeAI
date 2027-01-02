@@ -209,12 +209,12 @@ test('filtro de linhas novas e CRLF', () => {
   assert.deepEqual(analisar('a.js', t, new Set([3])).map((a) => a.linha), [3]);
 });
 
-test('dispensa pode ser desligada e fica registrada', () => {
+test('na varredura o pedido é marcado e o achado continua, e segredo nem pedido aceita', () => {
   const texto = '// securecode-ignorar INJ-003: expressão fixa do próprio sistema\neval(x)';
-  assert.equal(analisar('a.js', texto, null, false).length, 1);
-  const usadas = [];
-  assert.equal(analisar('a.js', texto, null, usadas).length, 0);
-  assert.deepEqual(usadas, [{ id: 'INJ-003', arquivo: 'a.js', linha: 2 }]);
+  assert.deepEqual(analisar('a.js', texto, null, false).map((a) => [a.id, a.pedido]), [['INJ-003', true]]);
+  const segredo = analisar('a.js', `// securecode-ignorar SEG-002: chave usada só no teste\nconst x = '${FALSO.aws}'`);
+  assert.equal(segredo.length, 1);
+  assert.ok(!('trecho' in segredo[0]), 'impressão digital de segredo ajudaria a adivinhar o valor');
 });
 
 test('nome de arquivo não cria linha falsa no log', () => {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { FALSO, git, node, pasta, por, projeto } from './apoio.mjs';
+import { analisar } from '../kit/securecode/guard/motor.mjs';
 
 const chamar = (p, agente, evento, bruto) => node([path.join(p, '.securecode/guard/hook.mjs'), agente], { cwd: p, input: bruto ?? JSON.stringify({ hook_event_name: 'PreToolUse', cwd: p, ...evento }) });
 const gravar = (p, arquivo, content) => chamar(p, 'claude', { tool_name: 'Write', tool_input: { file_path: path.join(p, arquivo), content } });
@@ -197,7 +198,17 @@ test('dispensa pelo terminal pede confirmação e aparece no fim do turno', (t) 
   por(p, 'a.js', '// securecode-ignorar INJ-003: motivo inventado aqui\neval(x)\n');
   const r = chamar(p, 'claude', { hook_event_name: 'Stop' });
   assert.equal(r.status, 0);
-  assert.match(JSON.parse(r.stdout).systemMessage, /INJ-003 em a\.js:2/);
+  assert.match(JSON.parse(r.stdout).systemMessage, /pedido de exceção sem aprovação.*INJ-003 em a\.js:2, trecho [0-9a-f]{16}/);
+});
+
+test('exceção aprovada vale ao gravar o arquivo de novo, e só ela', (t) => {
+  const p = projeto(t);
+  const [a] = analisar('a.js', 'eval(a);\n', null, false);
+  const ate = new Date(Date.now() + 864e6).toISOString().slice(0, 10);
+  por(p, '.securecode/config.json', JSON.stringify({ ignorar: [], excecoes: [{ regra: a.id, caminho: 'a.js', trecho: a.trecho, motivo: 'expressão fixa do sistema', pedidoPor: 'Claude', aprovador: 'Ana', ate }] }));
+  assert.equal(gravar(p, 'a.js', 'ok();\neval(a);\n').status, 0);
+  assert.equal(gravar(p, 'a.js', 'eval(a);\neval(b);\n').status, 2);
+  assert.equal(gravar(p, 'b.js', 'eval(a);\n').status, 2);
 });
 
 test('comando dentro da pasta das travas é protegido', (t) => {

@@ -89,7 +89,24 @@ node .securecode/guard/varrer.mjs --alterados
 
 Outros modos: `--tudo`, `--preparados`, `--base main` e `--json`.
 
-**Alarme falso:** ponha na linha, ou na anterior, `securecode-ignorar REG-000: motivo`, com motivo de 10 letras ou mais. O agente precisa da sua confirmação para fazer isso no Claude, e no Codex só você faz. Para uma pasta de código de terceiros, use `ignorar` em `.securecode/config.json`, com barra no fim: `"vendor/"`. Pasta ignorada não esconde arquivo de segredo: para isso, liste o caminho exato. A saída sempre mostra o que foi ignorado e dispensado.
+**Alarme falso ou risco aceito:** são dois passos.
+
+1. **Pedido.** Na linha, ou na anterior, `securecode-ignorar REG-000: motivo`, com motivo de 10 letras ou mais. O agente precisa da sua confirmação para fazer isso no Claude, e no Codex só você faz. O pedido não libera nada: a varredura continua bloqueando e mostra o código do trecho.
+2. **Aprovação.** Uma pessoa registra em `.securecode/config.json`:
+
+```json
+{ "ignorar": [], "excecoes": [{ "regra": "INJ-003", "caminho": "src/a.js", "trecho": "0123456789abcdef", "motivo": "expressão fixa do sistema", "pedidoPor": "Claude", "aprovador": "sua-conta", "ate": "2027-06-30" }] }
+```
+
+- Vale para uma regra, um arquivo e um trecho. O trecho é só a linha quando o comando começa e termina nela sem dúvida, o que exige `;` no fim, ou Python ou Go, e nenhum comentário na linha. Nos outros casos é o arquivo inteiro, e a saída diz "presa ao arquivo inteiro": qualquer mudança nele derruba a exceção, fora linha em branco e recuo, e em Python o recuo também conta. Por isso, ponha o pedido na linha de cima.
+- A exceção também cai se mudar o nome do arquivo ou surgir uma linha igual. Se o trecho é a linha, mudar só de lugar não a derruba. Mudança em outra parte do código, como o valor de uma variável, não é percebida.
+- O prazo é de até 12 meses. Depois dele, o achado volta a bloquear.
+- Quem pede não aprova, e a IA não aprova. O programa compara só os nomes. A prova da aprovação é a revisão do PR que muda a configuração, e por isso o `CODEOWNERS` cobre essa pasta.
+- No PR vale a configuração da branch de destino: registre a exceção antes, em um PR só dela.
+- Regra de segredo (`SEG`) não aceita exceção, nem outra regra em trecho com segredo. Troque o segredo vazado. Se for valor de exemplo, mude o texto, ou liste o arquivo exato em `ignorar`.
+- Use o nome ou o usuário do GitHub, nunca e-mail, e não ponha dado sensível no motivo.
+
+Para uma pasta de código de terceiros, use `ignorar` em `.securecode/config.json`, com barra no fim: `"vendor/"`. Pasta ignorada não esconde arquivo de segredo: para isso, liste o caminho exato. A saída sempre mostra o que foi ignorado e o que está em exceção.
 
 **Resultado:** `varrer.mjs`, `fluxo.mjs` e `versoes.mjs` terminam do mesmo jeito, e `--json` traz o resultado com o commit e a impressão digital do kit e da configuração.
 

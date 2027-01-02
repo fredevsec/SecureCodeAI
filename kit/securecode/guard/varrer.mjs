@@ -5,7 +5,8 @@ import path from 'node:path';
 import { RAIZ, analisar, achadoArquivoSecreto, achadoNaoLido, chamadoDireto, ehArquivoSecreto, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
 import { EXT_CODIGO, EXT_TEXTO } from './regras.mjs';
 import { arvore, git, lerArquivo, lerObjetos, listar } from './arvore.mjs';
-import { fechar, linkPulado, marcarAceites, mostrarPulados, mostrarResultado, naoLido, parcial } from './resultado.mjs';
+import { aplicar, derrubados } from './excecoes.mjs';
+import { fechar, linkPulado, marcarAceites, mostrarExcecoes, mostrarPulados, mostrarResultado, naoLido, parcial } from './resultado.mjs';
 
 const MIDIA = /\.(?:png|jpe?g|gif|webp|avif|ico|icns|bmp|tiff?|pdf|woff2?|ttf|otf|eot|mp[34]|wav|ogg|webm|mov|zip|gz|tgz|jar|aar|car|riv|glb)$/i; // binário esperado
 const VAZIA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'; // árvore vazia do git
@@ -88,6 +89,13 @@ function pareceBinario(amostra, midia) {
 const marcados = (raiz) => listar(raiz, ['ls-files', '-v', '-z'], ' ');
 const escondidos = (raiz) => marcados(raiz).filter(([m, a]) => /^[a-z]$/.test(m) || (m === 'S' && fs.existsSync(path.join(raiz, a)))).map(([, a]) => a);
 
+// Achados do arquivo como estava antes da mudança. Arquivo novo não tem.
+function achadosDe(raiz, ref, arquivo) {
+  let dados;
+  try { dados = git(raiz, ['cat-file', 'blob', `${ref}:${arquivo}`]); } catch { return []; }
+  return (decodificar(dados) ?? []).slice(0, 1).flatMap((t) => analisar(arquivo, t, null, false));
+}
+
 export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
   const topo = git(raiz, ['rev-parse', '--show-prefix']).toString('utf8').trim();
   if (topo) throw new Error('o kit precisa estar instalado na raiz do repositório git');
@@ -95,10 +103,9 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
   const config = lerConfig(raiz);
   const cabeca = () => (temCommit(raiz) ? 'HEAD' : VAZIA);
   const pulados = [];
-  const dispensas = [];
   const ignorados = {};
   let leitores;
-  let linhas = new Map();
+  let linhas = new Map(), antiga = null;
 
   if (modo === 'tudo') {
     const ar = arvore(raiz, 'disco');
@@ -109,6 +116,7 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
     for (const p of pulados) if (p.ausente) { delete p.ausente; p.motivo = 'não está no disco. Foi lido como está no git'; }
   } else if (modo === 'alterados') {
     const refs = [cabeca()];
+    antiga = refs[0];
     const ar = arvore(raiz, 'disco');
     const nomes = [...mudados(raiz, refs, pulados, ar).keys()];
     linhas = linhasNovas(raiz, refs, nomes);
@@ -120,6 +128,7 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
       if (base !== '@{upstream}' && !/^[A-Za-z0-9][\w./-]*$/.test(base ?? '')) throw new Error('referência de base inválida');
       refs = [git(raiz, ['merge-base', base, 'HEAD']).toString('utf8').trim(), 'HEAD'];
     }
+    antiga = modo === 'base' ? refs[0] : cabeca();
     if (modo === 'preparados') for (const a of new Set(listar(raiz, ['ls-files', '-u', '-z'], '\t').map(([, n]) => n))) pulados.push({ arquivo: a, motivo: 'está em conflito', falta: true });
     const objetos = mudados(raiz, refs, pulados, arvore(raiz, modo === 'base' ? 'HEAD' : 'indice'));
     linhas = linhasNovas(raiz, refs, [...objetos.keys()]);
@@ -154,9 +163,19 @@ export function varrer({ raiz = RAIZ, modo = 'tudo', base = null } = {}) {
     if (LFS.test(textos[0]) && !MIDIA.test(arquivo)) pulados.push({ arquivo, motivo: 'está no Git LFS, e só o ponteiro foi lido', falta: true });
     else lidos += 1;
     // Em UTF-16 o git conta linhas de outro jeito: vale o arquivo inteiro.
-    for (const texto of textos) achados.push(...analisar(arquivo, texto, textos.length > 1 ? null : linhas.get(arquivo) ?? null, dispensas));
+    const novas = textos.length > 1 ? null : linhas.get(arquivo) ?? null;
+    for (const texto of textos) {
+      const novos = analisar(arquivo, texto, novas, false);
+      achados.push(...novos);
+      if (!novas || !config.excecoes?.some((e) => e.caminho === arquivo)) continue;
+      const ja = new Set(novos.map((a) => `${a.id}:${a.linha}`));
+      achados.push(...derrubados(analisar(arquivo, texto, null, false), achadosDe(raiz, antiga, arquivo), config, arquivo).filter((a) => !ja.has(`${a.id}:${a.linha}`)));
+    }
   }
-  return { achados, pulados: marcarAceites(pulados, config), dispensas, ignorados, lidos };
+  const r = aplicar(achados, config, { minhas: (id) => !/^(?:FLX|AUZ)-/.test(id) });
+  // Só a leitura completa sabe o que sobrou no registro.
+  r.semUso = modo === 'tudo' ? r.semUso.map((e) => (ignorado(e.arquivo, config) ? { ...e, ignorado: true } : e)) : [];
+  return { ...r, pulados: marcarAceites(pulados, config), ignorados, lidos };
 }
 
 function principal(args) {
@@ -170,12 +189,12 @@ function principal(args) {
   }
   const r = varrer({ modo, base: resto[1] });
   const bloqueios = r.achados.filter((a) => a.nivel === 'bloqueia').length;
-  const resultado = fechar({ raiz: RAIZ, programa: 'varrer', modo: modo === 'base' ? `base ${resto[1]}` : modo, conferidos: r.lidos, bloqueios, faltas: r.pulados.filter((p) => p.falta).length, aceitos: r.pulados.filter((p) => p.aceito).length });
+  const resultado = fechar({ raiz: RAIZ, programa: 'varrer', modo: modo === 'base' ? `base ${resto[1]}` : modo, conferidos: r.lidos, bloqueios, faltas: r.pulados.filter((p) => p.falta).length, aceitos: r.pulados.filter((p) => p.aceito).length, excecoes: r.excecoes.length });
   if (json) console.log(JSON.stringify({ resultado, ...r }, null, 2));
   else {
     if (r.achados.length) console.log(formatar(r.achados));
     mostrarPulados(r.pulados);
-    for (const d of r.dispensas) console.log(`[DISPENSADO] ${d.id} ${nomeLimpo(d.arquivo)}:${d.linha}`);
+    mostrarExcecoes(r);
     for (const [entrada, n] of Object.entries(r.ignorados)) console.log(`[IGNORADO] ${n} arquivo(s) por "${nomeLimpo(entrada)}" em .securecode/config.json`);
     console.log(`SecureCode: ${r.lidos} arquivo(s) lido(s), ${bloqueios} bloqueio(s), ${r.achados.length - bloqueios} aviso(s).`);
     if (!r.lidos) console.log('Nada foi conferido. Se já houve commit, use --base <branch de destino>.');

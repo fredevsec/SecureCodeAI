@@ -84,14 +84,24 @@ test('nosemgrep, .semgrepignore e variável de ambiente não escondem a falha', 
   assert.deepEqual(nomes(fluxo(p, { env: { ...process.env, SEMGREP_RULES: 'vazia.yml', OPENGREP_RULES: 'vazia.yml' } })), ['a.js:1 FLX-001', 'b.js:1 FLX-001']);
 });
 
-test('dispensa pede motivo, vale para uma regra só e aparece na saída', { skip: pular }, (t) => {
+test('exceção do fluxo: o pedido não basta, e mudar a entrada do dado a derruba', { skip: pular }, (t) => {
   const p = projeto(t);
   por(p, 'com.js', `// securecode-ignorar FLX-001: consulta de exemplo, sem banco real\n${FALHA}`);
   por(p, 'sem.js', `// securecode-ignorar FLX-001\n${FALHA}`);
   por(p, 'outra.js', `// securecode-ignorar FLX-002: consulta de exemplo, sem banco real\n${FALHA}`);
+  const LONGE = (q) => `app.get('/x', (req, res) => {\n  const n = req.query.${q};\n  db.query('SELECT ' + n);\n});\n`;
+  por(p, 'longe.js', LONGE('a'));
   const r = fluxo(p);
-  assert.deepEqual(nomes(r), ['outra.js:2 FLX-001', 'sem.js:2 FLX-001']);
-  assert.deepEqual(JSON.parse(r.stdout).dispensas, [{ id: 'FLX-001', arquivo: 'com.js', linha: 2 }]);
+  assert.deepEqual(nomes(r), ['com.js:2 FLX-001', 'longe.js:3 FLX-001', 'outra.js:2 FLX-001', 'sem.js:2 FLX-001']);
+  const { achados } = JSON.parse(r.stdout);
+  assert.deepEqual(achados.map((a) => Boolean(a.pedido)), [true, false, false, false]);
+  const ate = new Date(Date.now() + 864e6).toISOString().slice(0, 10);
+  por(p, '.securecode/config.json', JSON.stringify({ ignorar: [], excecoes: achados.slice(0, 2).map((a) => ({ regra: a.id, caminho: a.arquivo, trecho: a.trecho, motivo: 'consulta de exemplo', pedidoPor: 'Claude', aprovador: 'Ana', ate })) }));
+  const com = fluxo(p);
+  assert.deepEqual(nomes(com), ['outra.js:2 FLX-001', 'sem.js:2 FLX-001']);
+  assert.deepEqual(JSON.parse(com.stdout).excecoes.map((e) => `${e.arquivo}:${e.linha}`), ['com.js:2', 'longe.js:3']);
+  por(p, 'longe.js', LONGE('b'));
+  assert.deepEqual(nomes(fluxo(p)), ['longe.js:3 FLX-001', 'outra.js:2 FLX-001', 'sem.js:2 FLX-001']);
 });
 
 test('arquivo que o Opengrep não leu aparece como não analisado', { skip: pular }, (t) => {

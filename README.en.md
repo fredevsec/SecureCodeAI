@@ -59,6 +59,8 @@ node .securecode/guard/fluxo.mjs                # data flow, needs Opengrep
 node .securecode/guard/asvs.mjs --nivel 2 --capitulo V8   # read ASVS requirements
 ```
 
+A `securecode-ignorar RULE-000: reason` comment is only a request. The finding keeps blocking until a person records it in `excecoes`, in `.securecode/config.json`, with the rule, file, snippet code shown by the scan, reason, requester, approver and an expiry of up to 12 months. It covers one line when the statement clearly starts and ends there. Otherwise it is tied to the whole file, and any edit to it reopens the finding, except blank lines and indentation (which counts in Python). Secret rules accept no exception.
+
 To keep package names on your machine, set `"offline": true` in `.securecode/config.json`, `SECURECODE_OFFLINE=1`, or pass `--offline` to `versoes.mjs`. Nothing is sent, no known vulnerability is looked up, and the exit code is 2. `--prever` lists every name and destination without sending anything.
 
 Exit code 2 means the check did not run or was incomplete, for example because of a submodule, an oversized file or a language without rules. It never means approved. A gap you accept goes in `naoConferido`, in `.securecode/config.json`, with a reason, and stays visible in the output. When a block is also found, the code is 1 and the output still says the check was incomplete.
