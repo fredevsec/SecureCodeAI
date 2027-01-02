@@ -1,21 +1,90 @@
-MIT License
+Licença de Uso do SecureCodeAI, versão 1.0
+Copyright (c) 2026-2027 fredevsec. Todos os direitos reservados.
 
-Copyright (c) 2026 fredevsec
+Resumo, sem valor de contrato: qualquer pessoa pode usar, de graça, inclusive
+em empresa. Ninguém pode alterar o kit, publicar versão própria dele nem dizer
+que é seu sem autorização escrita do titular.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. DEFINIÇÕES
+"Kit" é tudo o que está neste repositório e o que o instalador copia para um
+projeto. "Titular" é fredevsec. "Você" é a pessoa ou a empresa que usa o Kit.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. O QUE VOCÊ PODE FAZER, DE GRAÇA
+a) Usar o Kit para qualquer fim lícito, inclusive comercial.
+b) Instalar o Kit, sem alteração, em quantos projetos quiser, públicos ou
+   privados, e guardar e distribuir esses arquivos como parte do projeto.
+c) Fazer o ajuste que o próprio Kit prevê: editar a configuração em
+   .securecode/config.json, preencher os modelos, copiar o modelo de CI e
+   adaptá-lo, e escrever as suas instruções nos arquivos do seu projeto.
+d) Ler e estudar o código e fazer cópia de segurança.
+e) Copiar e alterar o Kit só para preparar e enviar uma contribuição a este
+   repositório.
+O código que você escreve com a ajuda do Kit é seu. Esta licença não o alcança.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. O QUE EXIGE AUTORIZAÇÃO ESCRITA DO TITULAR, ANTES
+a) Alterar, traduzir ou adaptar o Kit, ou criar obra derivada dele, fora do que
+   o item 2 permite.
+b) Distribuir ou publicar o Kit separado de um projeto que o usa, com ou sem
+   alteração.
+c) Vender, alugar ou sublicenciar o Kit, ou oferecê-lo como produto ou serviço
+   próprio.
+A autorização se pede por issue no repositório do Kit e vale só para o que
+estiver escrito nela.
+
+4. O QUE NÃO PODE
+a) Apresentar o Kit, ou parte dele, como obra sua.
+b) Retirar ou esconder o nome do Titular, este texto ou os avisos de licença.
+c) Usar o nome SecureCodeAI ou o do Titular para sugerir parceria ou apoio.
+
+5. CONTRIBUIÇÕES
+Quem envia uma contribuição continua sendo o autor dela, declara que pode
+enviá-la e autoriza o Titular, de graça, sem prazo, no mundo todo e sem
+exclusividade, a usá-la, alterá-la, distribuí-la e licenciá-la com o Kit, sob
+esta ou outra licença.
+
+6. MATERIAL DE TERCEIROS
+O texto do OWASP ASVS, em kit/securecode/asvs/, e as fichas que o copiam seguem
+a licença Creative Commons BY-SA 4.0. Para eles vale aquela licença, e nada
+aqui a restringe. Programa ou texto de terceiro segue a licença dele.
+
+7. VERSÕES ANTERIORES
+As versões publicadas sob a licença MIT continuam sob a MIT para quem as obteve
+assim. Esta licença vale para as versões publicadas com ela.
+
+8. DESCUMPRIMENTO
+Quem descumpre perde as permissões do item 2. Elas voltam se a pessoa corrigir
+a falha em até 30 dias depois de saber dela.
+
+9. SEM GARANTIA
+O Kit é entregue como está, sem garantia de nenhum tipo. Ele ajuda a reduzir
+falhas, mas não garante que um programa esteja livre delas. Até onde a lei
+permite, o Titular não responde por dano causado pelo uso do Kit ou pela
+impossibilidade de usá-lo.
+
+10. LEI
+Vale a lei do Brasil. Nada aqui tira direito que a lei ou os termos do serviço
+onde o Kit está hospedado garantam a você. Se houver diferença entre o texto em
+português e o resumo em inglês, vale o português.
+
+------------------------------------------------------------------------------
+ENGLISH SUMMARY (the Portuguese text above prevails)
+
+SecureCodeAI License 1.0. Copyright (c) 2026-2027 fredevsec. All rights reserved.
+This is a source-available license, not an open source one.
+
+You may, free of charge: use the kit for any lawful purpose, including
+commercially, install it unmodified in any number of projects and ship it as
+part of them, edit the configuration and templates it provides for that, and
+copy and change it only to prepare a contribution to this repository. Code you
+write with its help is yours.
+
+You need prior written permission to: modify, translate or adapt the kit,
+distribute or publish it apart from a project that uses it, or sell, sublicense
+or offer it as your own product or service. Ask by opening an issue.
+
+You may not present the kit as your own work or remove its notices.
+
+OWASP ASVS material stays under CC BY-SA 4.0. Versions released under the MIT
+license remain under it for those who got them that way. The kit is provided
+"as is", without warranty of any kind, and the copyright holder is not liable
+for damages, to the extent the law allows.

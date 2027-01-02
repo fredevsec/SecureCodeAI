@@ -259,4 +259,6 @@ O conteúdo instalado fica em `kit/`. Veja [como contribuir](CONTRIBUTING.md), [
 
 ## Licença
 
-[MIT](LICENSE), menos o texto do ASVS em `kit/securecode/asvs/`, que é da OWASP, com tradução de Frederico Monteiro, e segue a [CC BY-SA 4.0](kit/securecode/asvs/LICENCA.md). O Opengrep não vem no kit: é um programa à parte, sob LGPL-2.1.
+Qualquer pessoa pode usar de graça, inclusive em empresa, e instalar o kit nos seus projetos. Alterar o kit, publicar versão própria ou dizer que é seu exige autorização escrita, pedida por issue. O texto que vale é a [Licença de Uso do SecureCodeAI](LICENSE). O código é aberto para leitura, mas a licença não é de código aberto. O que saiu antes sob a MIT continua sob a MIT para quem já tem.
+
+A exceção é o texto do ASVS em `kit/securecode/asvs/`, que é da OWASP, com tradução de Frederico Monteiro, e segue a [CC BY-SA 4.0](kit/securecode/asvs/LICENCA.md). O Opengrep não vem no kit: é um programa à parte, sob LGPL-2.1.

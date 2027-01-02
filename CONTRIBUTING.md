@@ -22,6 +22,10 @@ Obrigado pelo interesse. Issue e PR podem ser em português ou inglês.
 - Rode `node --test "testes/*.test.mjs"` e cole o resultado, inclusive o que foi pulado.
 - Usou IA? Tudo bem. Você precisa conseguir explicar cada linha.
 
+## Licença da contribuição
+
+Você pode copiar e alterar o kit para preparar um PR para este repositório. Ao enviar, você continua sendo o autor e autoriza o uso da contribuição no kit, como diz o item 5 da [licença](LICENSE). Para qualquer outra alteração, peça autorização por issue.
+
 ## Versões
 
 O projeto usa [versionamento semântico](https://semver.org/lang/pt-BR/). Enquanto estiver em 0.x, a do meio pode mudar comportamento.
