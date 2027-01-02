@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { RAIZ, analisar, barras, ehArquivoSecreto, formatar, ignorado, lerConfig, nomeLimpo, temIgnorar } from './motor.mjs';
 import { avaliarComando, ehProtegido } from './comandos.mjs';
+import { aplicar } from './excecoes.mjs';
 import { varrer } from './varrer.mjs';
 
 const LIMITE = 5 * 1024 * 1024;
@@ -186,7 +187,7 @@ function antesDeGravar(arquivos, cwd) {
     if (temIgnorar(a.texto)) pedido = protegido(`dispensar uma regra de segurança em ${rel}`);
     achados.push(...soNovos(a.como ?? rel, a.texto, a.antes).map((x) => ({ ...x, arquivo: rel })));
   }
-  const bloqueios = achados.filter((x) => x.nivel === 'bloqueia');
+  const bloqueios = aplicar(achados, config).achados.filter((x) => x.nivel === 'bloqueia');
   if (bloqueios.length) throw new Bloqueio(`código inseguro, não gravado. A linha é a do trecho enviado.\n${formatar(bloqueios)}\nCorrija a causa e grave de novo. Não contorne pelo terminal`);
   return pedido;
 }
@@ -225,23 +226,26 @@ function baseDaBranch() {
 function aoTerminar(evento) {
   if (evento.stop_hook_active) return null; // já avisou uma vez neste turno
   if (!fs.existsSync(path.join(RAIZ, '.git'))) return { systemMessage: 'SecureCode: sem repositório git, a varredura final não rodou.' };
-  const { achados, pulados, dispensas } = varrer({ modo: 'alterados' });
+  const { achados, pulados, excecoes } = varrer({ modo: 'alterados' });
   // Commit feito neste turno sai do "alterados": confere também o que ainda não foi enviado.
   const base = baseDaBranch();
   if (base) {
     const enviados = varrer({ modo: 'base', base });
     achados.push(...enviados.achados);
-    dispensas.push(...enviados.dispensas);
+    excecoes.push(...enviados.excecoes);
     pulados.push(...enviados.pulados);
   }
-  const bloqueios = achados.filter((a) => a.nivel === 'bloqueia');
-  if (bloqueios.length) throw new Bloqueio(`a entrega ainda tem problema de segurança nas linhas novas:\n${formatar(bloqueios)}\nCorrija antes de terminar, ou diga à pessoa por que não dá`);
+  // Com pedido na linha, quem decide é a pessoa: o commit e o CI seguem bloqueando até ela registrar.
+  const pedidos = achados.filter((a) => a.nivel === 'bloqueia' && a.pedido);
+  const bloqueios = achados.filter((a) => a.nivel === 'bloqueia' && !a.pedido);
+  if (bloqueios.length) throw new Bloqueio(`a entrega ainda tem problema de segurança nas linhas novas:\n${formatar([...bloqueios, ...pedidos])}\nCorrija antes de terminar, ou diga à pessoa por que não dá`);
   const resumo = (textos) => {
     const unicos = [...new Set(textos)];
     return `${unicos.slice(0, 5).join(', ')}${unicos.length > 5 ? ` e mais ${unicos.length - 5}` : ''}`;
   };
   const avisos = [];
-  if (dispensas.length) avisos.push(`regra dispensada nas linhas novas, confira o motivo: ${resumo(dispensas.map((d) => `${d.id} em ${nomeLimpo(d.arquivo)}:${d.linha}`))}`);
+  if (pedidos.length) avisos.push(`há pedido de exceção sem aprovação, e o commit e o CI vão bloquear. Corrija, ou aprove em "excecoes" de .securecode/config.json: ${resumo(pedidos.map((d) => `${d.id} em ${nomeLimpo(d.arquivo)}:${d.linha}, trecho ${d.trecho}`))}`);
+  if (excecoes.length) avisos.push(`exceção em vigor nas linhas novas: ${resumo(excecoes.map((d) => `${d.id} em ${nomeLimpo(d.arquivo)}:${d.linha}, até ${d.ate}`))}`);
   const faltas = pulados.filter((p) => p.falta);
   if (faltas.length) avisos.push(`não conferido, e isso não conta como aprovado: ${resumo(faltas.map((p) => `${nomeLimpo(p.arquivo)} (${p.motivo})`))}`);
   return avisos.length ? { systemMessage: `SecureCode: ${avisos.join('. ')}.` } : null;

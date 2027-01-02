@@ -67,11 +67,11 @@ function commitDe(raiz) {
 }
 
 // `conferidos`: quantos itens foram lidos. `faltas`: quantos deviam ter sido e não foram.
-export function fechar({ raiz, programa, modo, conferidos, bloqueios, faltas, aceitos = 0 }) {
+export function fechar({ raiz, programa, modo, conferidos, bloqueios, faltas, aceitos = 0, excecoes = 0 }) {
   const incompleto = faltas > 0;
   const estado = bloqueios && incompleto ? 'reprovado-e-incompleto' : bloqueios ? 'reprovado' : incompleto ? 'incompleto' : conferidos ? 'aprovado' : aceitos ? 'lacunas-aceitas' : 'nao-se-aplica';
   return {
-    esquema: 1, programa, modo, estado, codigo: bloqueios ? 1 : incompleto ? 2 : 0, conferidos, bloqueios, faltas, aceitos, ...commitDe(raiz),
+    esquema: 1, programa, modo, estado, codigo: bloqueios ? 1 : incompleto ? 2 : 0, conferidos, bloqueios, faltas, aceitos, excecoes, ...commitDe(raiz),
     kit: digest(raiz, ['guard', 'opengrep']), politica: digest(raiz, ['config.json']),
   };
 }
@@ -89,7 +89,11 @@ const COMO = 'Corrija a causa. Se não dá para conferir aqui e a pessoa aceita 
 export function mostrarPulados(pulados) {
   for (const p of pulados) console.log(`[${p.falta ? 'NÃO CONFERIDO' : p.aceito ? 'LACUNA ACEITA' : 'FORA DO ALCANCE'}] ${nomeLimpo(p.arquivo)}: ${p.motivo}${p.aceito ? `. Motivo registrado: ${p.aceito}` : ''}`);
 }
+export function mostrarExcecoes({ excecoes, semUso }) {
+  for (const e of excecoes) console.log(`[EXCEÇÃO] ${e.id} ${nomeLimpo(e.arquivo)}:${e.linha}${e.alcance === 'arquivo' ? ', presa ao arquivo inteiro' : ''}, até ${e.ate}, aprovada por ${nomeLimpo(e.aprovador)}. Motivo: ${nomeLimpo(e.motivo)}`);
+  for (const e of semUso) console.log(`[EXCEÇÃO SEM USO] ${e.id} ${nomeLimpo(e.arquivo)}, trecho ${e.trecho}. ${e.ignorado ? 'O arquivo está em "ignorar", e não foi lido' : 'O código mudou ou foi corrigido: tire do registro'}`);
+}
 export function mostrarResultado(r) {
-  console.log(`Resultado: ${FRASE[r.estado]}.`);
+  console.log(`Resultado: ${FRASE[r.estado]}${r.excecoes ? `. Há ${r.excecoes} exceção(ões) em vigor` : ''}.`);
   if (r.faltas && !r.modo.startsWith('consulta')) console.log(COMO); // pacote pedido não é arquivo, e não tem lacuna a aceitar
 }

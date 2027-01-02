@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REGRAS } from './regras.mjs';
+import { aceitaExcecao, erroNasExcecoes, marcador } from './excecoes.mjs';
 
 // No Windows, um git.exe dentro do projeto seria executado no lugar do verdadeiro. Vale também para os programas chamados daqui.
 process.env.NoDefaultCurrentDirectoryInExePath = '1';
@@ -11,6 +12,7 @@ export const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 const IGNORAR = /securecode-ignorar[ \t]+([A-Z]{3}-\d{3})(?:[ \t]*:[ \t]*(\S[^\n]{9,}))?/;
 const TESTE = /(?:^|\/)(?:tests?|testes|__tests__|specs?|fixtures|cypress|e2e|androidTest)\/|\.(?:test|spec)\.\w+$|_test\.(?:go|py|dart|rb)$|(?:^|\/)test_[^/]+\.py$/i;
+const MAX_TRECHOS = 1000;
 const COMENTARIO = {
   barra: /^\s*\/\//,
   cerquilha: /^\s*#(?!\{|\[)/,
@@ -72,7 +74,7 @@ export function lerConfig(raiz = RAIZ) {
   const arquivo = path.join(raiz, '.securecode', 'config.json');
   if (!fs.existsSync(arquivo)) return { ignorar: [] };
   const config = JSON.parse(fs.readFileSync(arquivo, 'utf8'));
-  const estranha = Object.keys(config ?? {}).find((k) => !['ignorar', 'pacotesPrivados', 'naoConferido', 'offline'].includes(k));
+  const estranha = Object.keys(config ?? {}).find((k) => !['ignorar', 'pacotesPrivados', 'naoConferido', 'offline', 'excecoes'].includes(k));
   if (estranha !== undefined) throw new Error(`.securecode/config.json: não conheço "${nomeLimpo(estranha).slice(0, 60)}"`);
   if (!Array.isArray(config.ignorar) || config.ignorar.some((p) => typeof p !== 'string' || !p.trim() || p === '/' || p === '.')) {
     throw new Error('.securecode/config.json: "ignorar" precisa ser uma lista de pastas ou arquivos');
@@ -84,6 +86,8 @@ export function lerConfig(raiz = RAIZ) {
   if (config.naoConferido !== undefined && (!Array.isArray(config.naoConferido) || config.naoConferido.some((e) => !e || Object.keys(e).sort().join() !== 'caminho,motivo' || typeof e.caminho !== 'string' || !/^(?:\*\.\w[\w.-]*|[^*\s/.][^*]*|\.[^*/.\s][^*]*)$/.test(e.caminho) || typeof e.motivo !== 'string' || e.motivo.trim().length < 10))) {
     throw new Error('.securecode/config.json: "naoConferido" precisa ser uma lista de { "caminho", "motivo" }. O caminho é um arquivo, uma pasta terminada em "/" ou "*.ext", e o motivo tem 10 letras ou mais');
   }
+  const erro = erroNasExcecoes(config.excecoes);
+  if (erro) throw new Error(`.securecode/config.json: "excecoes", ${erro}`);
   return config;
 }
 
@@ -145,7 +149,7 @@ function iniciosDe(lista) {
 }
 
 // linhas: conjunto de linhas (a partir de 1) que interessam. Sem ele, vale o arquivo todo.
-// dispensas: false desliga a dispensa. Uma lista recebe as que foram usadas.
+// pedidoVale: só ao gravar, quando a pessoa confirma o pedido na hora. Na varredura o pedido é marcado, e o achado continua.
 const nivelDe = (regra, alvo) => (regra.avisaEmTeste && TESTE.test(alvo) ? 'avisa' : regra.nivel);
 const DO_CAMINHO = REGRAS.filter((r) => r.foraDe || r.avisaEmTeste); // com a mesma extensão, só estas mudam
 // Verdadeiro se um arquivo com o primeiro nome passaria por regra que, com o segundo nome, não vale ou só avisa.
@@ -156,7 +160,7 @@ export function maisRigido(nome, outro) {
   return (ext === extOutro && sabida ? DO_CAMINHO : REGRAS).some((r) => !r.foraDe?.test(nome) && r.padroes.some((p) => (!p.ext || (sabida && p.ext.includes(ext))) && (r.foraDe?.test(outro) || (p.ext && !p.ext.includes(extOutro)) || (nivelDe(r, nome) === 'bloqueia' && nivelDe(r, outro) !== 'bloqueia'))));
 }
 
-export function analisar(caminho, texto, linhas = null, dispensas = null) {
+export function analisar(caminho, texto, linhas = null, pedidoVale = true) {
   const ext = extensao(caminho);
   const conteudo = (/\.ipynb$/i.test(caminho) ? celulas(texto) : texto).replace(/\r\n/g, '\n');
   const lista = conteudo.split('\n');
@@ -183,8 +187,9 @@ export function analisar(caminho, texto, linhas = null, dispensas = null) {
   };
 
   const achados = [];
-  const vistos = new Set();
-  const dispensados = new Set();
+  const ate = new Map(); // por regra e linha, o fim mais distante. Não depende do filtro de linhas, para o trecho ser igual em todo modo
+  const feitos = new Map();
+  const segredos = new Set();
   const alvo = barras(caminho);
   for (const regra of REGRAS) {
     if (regra.foraDe?.test(alvo)) continue;
@@ -203,8 +208,7 @@ export function analisar(caminho, texto, linhas = null, dispensas = null) {
         const ini = linhaDe(m.index);
         const fim = linhaDe(m.index + Math.max(m[0].length - 1, 0));
         const chave = `${regra.id}:${ini}`;
-        if (vistos.has(chave) || dispensados.has(chave)) continue;
-        if (linhas && !intersecta(linhas, ini + 1, fim + 1)) continue;
+        if (ate.get(chave) >= fim) continue;
         if (!regra.id.startsWith('SEG-')) {
           let pos = m.index;
           while (busca[pos] === '\n') pos += 1;
@@ -217,26 +221,37 @@ export function analisar(caminho, texto, linhas = null, dispensas = null) {
         }
         if (p.isento?.(m, busca[m.index - 1] ?? '')) continue;
         if (p.exceto && isenta(ini, fim + 1 + (p.janela ?? 0))) continue;
-        if (dispensas !== false && dispensada(regra.id, lista, ini)) {
-          dispensados.add(chave);
-          dispensas?.push({ id: regra.id, arquivo: barras(caminho), linha: ini + 1 });
-          continue;
-        }
-        vistos.add(chave);
-        achados.push({ id: regra.id, nivel, arquivo: barras(caminho), linha: ini + 1, ate: fim + 1, titulo: regra.titulo, correcao: regra.correcao, ref: regra.ref });
+        ate.set(chave, fim);
+        if (!aceitaExcecao(regra.id)) for (let n = ini; n <= fim; n++) segredos.add(n);
+        if (feitos.has(chave) || (linhas && !intersecta(linhas, ini + 1, fim + 1))) continue;
+        const pedido = temPedido(regra.id, lista, ini);
+        if (pedido && pedidoVale) continue;
+        feitos.set(chave, achados.length);
+        achados.push({ id: regra.id, nivel, arquivo: barras(caminho), linha: ini + 1, ate: fim + 1, titulo: regra.titulo, correcao: regra.correcao, ref: regra.ref, ...(pedido ? { pedido } : {}) });
       }
     }
   }
+  // Arquivo com achados demais não aceita exceção: calcular um por um travaria o hook. Conta o arquivo todo, igual em todo modo.
+  const { marcar } = marcador(lista, ext, segredos);
+  for (const [chave, k] of feitos) {
+    const a = achados[k];
+    // Fora do JSON, para o código não ir para a saída.
+    Object.defineProperty(a, 'vizinhas', { value: lista.slice(a.linha - 1, a.linha + 3).map((l) => l.trim()).join('\n') });
+    if (aceitaExcecao(a.id) && ate.size <= MAX_TRECHOS) Object.assign(a, marcar(a.id, alvo, a.linha - 1, ate.get(chave)));
+  }
   return achados.sort((a, b) => a.linha - b.linha || a.id.localeCompare(b.id));
 }
+// Linhas, a partir de 0, com achado de segredo.
+export const linhasComSegredo = (caminho, texto) => new Set(analisar(caminho, texto, null, false).filter((a) => a.id.startsWith('SEG-')).flatMap((a) => Array.from({ length: a.ate - a.linha + 1 }, (_, k) => a.linha - 1 + k)));
 
 function intersecta(linhas, ini, fim) {
   for (let i = ini; i <= fim; i += 1) if (linhas.has(i)) return true;
   return false;
 }
 
-// A dispensa vale na mesma linha ou na anterior, para uma regra só e com motivo escrito.
-export function dispensada(id, lista, i) {
+// O pedido fica na mesma linha ou na anterior, para uma regra só e com motivo escrito.
+export function temPedido(id, lista, i) {
+  if (!aceitaExcecao(id)) return false;
   for (const linha of [lista[i], lista[i - 1]]) {
     const m = linha && IGNORAR.exec(linha);
     if (m && m[1] === id && m[2]) return true;
@@ -267,6 +282,6 @@ export const nomeLimpo = (nome) => String(nome).replace(/[\u0000-\u001f\u007f-\u
 
 export function formatar(achados) {
   return achados
-    .map((a) => `[${a.nivel === 'bloqueia' ? 'BLOQUEIA' : 'AVISO'}] ${a.id} ${nomeLimpo(a.arquivo)}:${a.linha}\n  ${a.titulo} (${a.ref})\n  Como corrigir: ${a.correcao}`)
+    .map((a) => `[${a.nivel === 'bloqueia' ? 'BLOQUEIA' : 'AVISO'}] ${a.id} ${nomeLimpo(a.arquivo)}:${a.linha}\n  ${a.titulo} (${a.ref})\n  Como corrigir: ${a.correcao}${a.excecao ? `\n  Exceção: ${a.excecao}${a.trecho ? `. Trecho ${a.trecho}${a.alcance === 'arquivo' ? ', preso ao arquivo inteiro' : ''}` : ''}` : ''}`)
     .join('\n');
 }

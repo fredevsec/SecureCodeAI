@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { RAIZ, acharPrograma, barras, chamadoDireto, dispensada, extensao, formatar, ignorado, lerConfig, nomeLimpo } from './motor.mjs';
+import { aplicar, marcador } from './excecoes.mjs';
+import { RAIZ, acharPrograma, barras, chamadoDireto, extensao, formatar, ignorado, lerConfig, linhasComSegredo, nomeLimpo, temPedido } from './motor.mjs';
 import { arvore } from './arvore.mjs';
-import { aceite, fechar, marcarAceites, mostrarPulados, mostrarResultado, naoLido, parcial } from './resultado.mjs';
+import { aceite, fechar, marcarAceites, mostrarExcecoes, mostrarPulados, mostrarResultado, naoLido, parcial } from './resultado.mjs';
 
 const REGRAS = '.securecode/opengrep';
 const ARQUIVOS = ['go.yml', 'java.yml', 'javascript.yml', 'kotlin.yml', 'php.yml', 'python.yml'];
@@ -49,7 +50,7 @@ function rodar(programa, raiz, entreArquivos) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:SEMGREP|OPENGREP)_/i.test(k)));
   const r = spawnSync(programa, [
     'scan', '--json', '--quiet', '--no-rewrite-rule-ids', ...ARQUIVOS.flatMap((a) => ['--config', `${REGRAS}/${a}`]), ...(entreArquivos ? ['--enable-interfile'] : []),
-    '--disable-nosem', // a única dispensa que vale é a do kit, com motivo
+    '--disable-nosem', // a única exceção que vale é a do registro do kit
     '--semgrepignore-filename', `.${randomUUID()}`, // um .semgrepignore do projeto esconderia arquivo
     '--max-target-bytes', String(LIMITE), '--timeout', '30', '--interfile-timeout', '300', '.',
   ], { cwd: raiz, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 25 * 60 * 1000 });
@@ -74,32 +75,48 @@ export function analisarFluxo({ raiz = RAIZ, programa = acharOpengrep(raiz) } = 
   // Entre arquivos, o Opengrep não avisa erro de leitura em JavaScript. A segunda passada serve para isso.
   const errors = [...errosFluxo, ...(rodar(programa, raiz, false).errors ?? [])];
   const achados = [];
-  const dispensas = [];
   const ignorados = {};
   const pulados = [];
-  const vistos = new Set();
-  const textos = new Map();
+  const textos = new Map(), marcas = new Map(), segredos = new Map(), grupos = new Map();
   const linhasDe = (arquivo) => {
     if (!textos.has(arquivo)) textos.set(arquivo, fs.readFileSync(path.join(raiz, arquivo), 'utf8').split('\n'));
     return textos.get(arquivo);
   };
 
+  const segredosDe = (arquivo) => {
+    if (!segredos.has(arquivo)) segredos.set(arquivo, linhasComSegredo(arquivo, linhasDe(arquivo).join('\n')));
+    return segredos.get(arquivo);
+  };
+
+  // Um achado por regra e linha, com todas as entradas que chegam nela: a exceção não pode valer só para a primeira.
   for (const r of results) {
     const id = r.extra?.metadata?.securecode;
     if (!TIPOS[id]) throw new Error(`regra sem identificação: ${nomeLimpo(r.check_id)}`);
     const arquivo = normal(r.path);
     const linha = r.start.line;
-    if (ignorado(arquivo, config) || vistos.has(`${id}:${arquivo}:${linha}`)) continue;
-    vistos.add(`${id}:${arquivo}:${linha}`);
-    if (dispensada(id, linhasDe(arquivo), linha - 1)) {
-      dispensas.push({ id, arquivo, linha });
-      continue;
-    }
-    const origem = r.extra.dataflow_trace?.find((p) => p.kind === 'source')?.location;
+    if (ignorado(arquivo, config)) continue;
+    const chave = `${id}:${arquivo}:${linha}`;
+    if (!grupos.has(chave)) grupos.set(chave, { r, id, arquivo, linha, fim: 0, n: 0, origens: [] });
+    const g = grupos.get(chave), origem = r.extra.dataflow_trace?.find((p) => p.kind === 'source')?.location;
+    g.fim = Math.max(g.fim, r.end.line);
+    g.n += 1;
+    if (origem) g.origens.push(origem);
+  }
+  const marcasDe = (arquivo) => {
+    if (!marcas.has(arquivo)) marcas.set(arquivo, marcador(linhasDe(arquivo), extensao(arquivo), segredosDe(arquivo)));
+    return marcas.get(arquivo);
+  };
+  for (const { r, id, arquivo, linha, fim, n, origens } of grupos.values()) {
+    const origem = origens[0];
     const [titulo, correcao, ref] = TIPOS[id];
+    // A entrada faz parte do trecho: se o dado passar a vir de outro lugar, a exceção não vale mais.
+    // Conta também quantos caminhos chegam aqui e, entre linhas iguais, qual delas é a entrada.
+    const deOnde = [n, ...origens.map((o) => `${normal(o.path)} ${marcasDe(normal(o.path)).lugar(o.start.line - 1)}`).sort()].join('\n');
+    const marca = origens.some((o) => segredosDe(normal(o.path)).has(o.start.line - 1)) ? {} : marcasDe(arquivo).marcar(id, arquivo, linha - 1, fim - 1, deOnde);
     achados.push({
       id, nivel: r.extra.severity === 'ERROR' ? 'bloqueia' : 'avisa', arquivo, linha, ate: r.end.line, correcao, ref,
       titulo: origem ? `${titulo}. Entra em ${nomeLimpo(barras(origem.path))}:${origem.start.line}` : titulo,
+      ...marca, ...(temPedido(id, linhasDe(arquivo), linha - 1) ? { pedido: true } : {}),
     });
   }
 
@@ -133,7 +150,9 @@ export function analisarFluxo({ raiz = RAIZ, programa = acharOpengrep(raiz) } = 
   for (const [ext, n] of fora) pulados.push({ arquivo: `*.${ext}`, motivo: `${n} arquivo(s) de script ou página, que só as travas de texto olham` });
   achados.sort((a, b) => a.arquivo.localeCompare(b.arquivo) || a.linha - b.linha || a.id.localeCompare(b.id));
   for (const [ext, g] of semRegra) pulados.push({ arquivo: `*.${ext}`, motivo: `${g.total} arquivo(s) em linguagem sem regra de fluxo`, ...(g.faltam ? { falta: true } : { aceito: nomeLimpo(aceite(`*.${ext}`, config)?.motivo ?? 'arquivo a arquivo, na configuração') }) });
-  return { achados, pulados: marcarAceites(pulados, config), dispensas, ignorados, semRegra: [...semRegra.values()].reduce((n, g) => n + g.total, 0), lidos: total };
+  const r = aplicar(achados, config, { minhas: (id) => /^(?:FLX|AUZ)-/.test(id) });
+  r.semUso = r.semUso.map((e) => (ignorado(e.arquivo, config) ? { ...e, ignorado: true } : e));
+  return { ...r, pulados: marcarAceites(pulados, config), ignorados, semRegra: [...semRegra.values()].reduce((n, g) => n + g.total, 0), lidos: total };
 }
 
 function principal(args) {
@@ -143,12 +162,12 @@ function principal(args) {
   }
   const r = analisarFluxo();
   const bloqueios = r.achados.filter((a) => a.nivel === 'bloqueia').length;
-  const resultado = fechar({ raiz: RAIZ, programa: 'fluxo', modo: 'tudo', conferidos: r.lidos, bloqueios, faltas: r.pulados.filter((p) => p.falta).length, aceitos: r.pulados.filter((p) => p.aceito).length });
+  const resultado = fechar({ raiz: RAIZ, programa: 'fluxo', modo: 'tudo', conferidos: r.lidos, bloqueios, faltas: r.pulados.filter((p) => p.falta).length, aceitos: r.pulados.filter((p) => p.aceito).length, excecoes: r.excecoes.length });
   if (args.length) console.log(JSON.stringify({ resultado, ...r }, null, 2));
   else {
     if (r.achados.length) console.log(formatar(r.achados));
     mostrarPulados(r.pulados);
-    for (const d of r.dispensas) console.log(`[DISPENSADO] ${d.id} ${nomeLimpo(d.arquivo)}:${d.linha}`);
+    mostrarExcecoes(r);
     for (const [entrada, n] of Object.entries(r.ignorados)) console.log(`[IGNORADO] ${n} arquivo(s) por "${nomeLimpo(entrada)}" em .securecode/config.json`);
     console.log(`SecureCode fluxo: ${r.lidos} arquivo(s) lido(s), ${bloqueios} bloqueio(s), ${r.achados.length - bloqueios} aviso(s).`);
     mostrarResultado(resultado);
